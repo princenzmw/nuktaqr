@@ -1,14 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { QR_SOLUTIONS } from "@nuktaqr/solutions";
+import {
+  QR_SOLUTIONS,
+  getFieldsForSolution,
+  buildDirectQrContent,
+} from "@nuktaqr/solutions";
 import { OUTER_SHAPES } from "@nuktaqr/qr-engine";
 
 export function QrStudioPreview() {
   const [name, setName] = useState("My Branded QR");
-  const [solutionType, setSolutionType] = useState("url");
+  const [solutionType, setSolutionType] = useState("digital-business-card");
   const [mode, setMode] = useState<"dynamic" | "static">("dynamic");
-  const [targetUrl, setTargetUrl] = useState("https://nzamuwe.com");
+  const [payload, setPayload] = useState<Record<string, unknown>>({
+    firstName: "Prince",
+    lastName: "Nzamuwe",
+    title: "Creator",
+    organization: "NuktaQR",
+    website: "https://nzamuwe.com",
+  });
+  const [passcode, setPasscode] = useState("");
   const [bodyShape, setBodyShape] = useState("rounded");
   const [eyeFrameShape, setEyeFrameShape] = useState("rounded");
   const [eyeBallShape, setEyeBallShape] = useState("circle");
@@ -26,6 +37,11 @@ export function QrStudioPreview() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const fields = getFieldsForSolution(solutionType);
+  const directContent =
+    buildDirectQrContent(solutionType, payload) ??
+    String(payload.targetUrl || "https://q.nzamuwe.com/demo");
 
   const designPayload = {
     bodyShape,
@@ -49,7 +65,7 @@ export function QrStudioPreview() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          data: targetUrl || "https://nzamuwe.com",
+          data: directContent,
           format: "svg",
           design: designPayload,
         }),
@@ -69,11 +85,7 @@ export function QrStudioPreview() {
     const res = await fetch("/api/v1/qr/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        data: targetUrl || "https://nzamuwe.com",
-        format,
-        design: designPayload,
-      }),
+      body: JSON.stringify({ data: directContent, format, design: designPayload }),
     });
     if (!res.ok) return;
     const blob = await res.blob();
@@ -85,7 +97,7 @@ export function QrStudioPreview() {
     URL.revokeObjectURL(url);
   }
 
-  async function downloadHighResPng() {
+  function downloadHighResPng() {
     if (!svgMarkup) return;
     const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(svgBlob);
@@ -99,9 +111,8 @@ export function QrStudioPreview() {
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const pngUrl = canvas.toDataURL("image/png");
         const a = document.createElement("a");
-        a.href = pngUrl;
+        a.href = canvas.toDataURL("image/png");
         a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "nuktaqr"}-${pngResolution}px.png`;
         a.click();
       }
@@ -121,12 +132,14 @@ export function QrStudioPreview() {
           name,
           mode,
           solutionType,
-          targetUrl: targetUrl || undefined,
+          targetUrl: typeof payload.targetUrl === "string" && payload.targetUrl ? payload.targetUrl : undefined,
+          payload,
           designConfig: designPayload,
+          passcode: passcode.trim() ? passcode.trim() : undefined,
         }),
       });
       if (res.status === 401) {
-        setStatusMsg("Log in first to save QR codes to your dashboard.");
+        setStatusMsg("Sign in at /login first to save QR codes to your dashboard.");
         return;
       }
       if (!res.ok) {
@@ -135,7 +148,7 @@ export function QrStudioPreview() {
         return;
       }
       const { data } = await res.json();
-      setStatusMsg(`Saved! Short slug: /${data.slug}`);
+      setStatusMsg(`Saved! Live page: /p/${data.slug}`);
     } finally {
       setSaving(false);
     }
@@ -174,7 +187,10 @@ export function QrStudioPreview() {
             <label className="mb-1 block text-xs font-medium text-zinc-600">Solution Type</label>
             <select
               value={solutionType}
-              onChange={(e) => setSolutionType(e.target.value)}
+              onChange={(e) => {
+                setSolutionType(e.target.value);
+                setPayload({});
+              }}
               className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
             >
               {QR_SOLUTIONS.map((s) => (
@@ -186,15 +202,75 @@ export function QrStudioPreview() {
           </div>
         </div>
 
-        <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-600">Destination URL / Content</label>
-          <input
-            value={targetUrl}
-            onChange={(e) => setTargetUrl(e.target.value)}
-            className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-          />
+        {/* Dynamic Solution-Specific Fields */}
+        <div className="space-y-3 rounded-xl bg-zinc-50 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            Solution Content Fields
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {fields.map((f) => (
+              <div key={f.key} className={f.type === "textarea" ? "sm:col-span-2" : ""}>
+                {f.type === "checkbox" ? (
+                  <label className="flex items-center gap-2 text-xs font-medium text-zinc-700">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(payload[f.key])}
+                      onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.checked }))}
+                    />
+                    {f.label}
+                  </label>
+                ) : (
+                  <>
+                    <label className="mb-1 block text-xs font-medium text-zinc-600">{f.label}</label>
+                    {f.type === "textarea" ? (
+                      <textarea
+                        rows={3}
+                        placeholder={f.placeholder}
+                        value={String(payload[f.key] ?? "")}
+                        onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.value }))}
+                        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    ) : f.type === "select" ? (
+                      <select
+                        value={String(payload[f.key] ?? f.options?.[0] ?? "")}
+                        onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.value }))}
+                        className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        {f.options?.map((o) => (
+                          <option key={o} value={o}>
+                            {o}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type={f.type}
+                        placeholder={f.placeholder}
+                        value={String(payload[f.key] ?? "")}
+                        onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.value }))}
+                        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-600">
+              Passcode Protection (optional, 4+ chars)
+            </label>
+            <input
+              type="password"
+              placeholder="Leave blank for public access"
+              value={passcode}
+              onChange={(e) => setPasscode(e.target.value)}
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
+            />
+          </div>
         </div>
 
+        {/* Visual Designer Controls */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-600">Body Pattern</label>
@@ -278,7 +354,6 @@ export function QrStudioPreview() {
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-600">Gradient End</label>
             <input
-              type="text"
               placeholder="#2563EB"
               value={fgGradEnd}
               onChange={(e) => setFgGradEnd(e.target.value)}
@@ -307,11 +382,9 @@ export function QrStudioPreview() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">
-              Decorate Picture / Brochure URL (optional)
-            </label>
+            <label className="mb-1 block text-xs font-medium text-zinc-600">Decorate Picture URL (optional)</label>
             <input
-              placeholder="https://... (embeds QR on image)"
+              placeholder="https://..."
               value={bgImageUrl}
               onChange={(e) => setBgImageUrl(e.target.value)}
               className="w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-xs"
@@ -365,28 +438,16 @@ export function QrStudioPreview() {
             </select>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <button
-              onClick={downloadHighResPng}
-              className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50"
-            >
+            <button onClick={downloadHighResPng} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
               Download PNG
             </button>
-            <button
-              onClick={() => downloadVector("svg")}
-              className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50"
-            >
+            <button onClick={() => downloadVector("svg")} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
               Download SVG
             </button>
-            <button
-              onClick={() => downloadVector("pdf")}
-              className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50"
-            >
+            <button onClick={() => downloadVector("pdf")} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
               Download PDF
             </button>
-            <button
-              onClick={() => downloadVector("eps")}
-              className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50"
-            >
+            <button onClick={() => downloadVector("eps")} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
               Download EPS
             </button>
           </div>

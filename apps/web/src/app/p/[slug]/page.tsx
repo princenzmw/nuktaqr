@@ -1,6 +1,8 @@
+import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db, qrCodes } from "@nuktaqr/db";
-import { getSolutionById } from "@nuktaqr/solutions";
+import { verifyToken } from "@/lib/auth";
+import { PublicSolutionClient } from "@/components/PublicSolutionClient";
 
 export default async function PublicSolutionPage({
   params,
@@ -23,19 +25,22 @@ export default async function PublicSolutionPage({
     );
   }
 
-  const solution = getSolutionById(record.solutionType);
+  let passcodeLocked = Boolean(record.passcodeHash);
+  if (passcodeLocked) {
+    const jar = await cookies();
+    const token = verifyToken(jar.get(`nuktaqr_unlock_${slug}`)?.value);
+    if (token && token.userId === record.id) {
+      passcodeLocked = false;
+    }
+  }
 
   return (
-    <main className="mx-auto max-w-xl px-6 py-12">
-      <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
-        <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-700">
-          {solution?.name ?? record.solutionType}
-        </span>
-        <h1 className="mt-3 text-2xl font-bold">{record.name}</h1>
-        <pre className="mt-6 overflow-x-auto rounded-lg bg-zinc-50 p-4 text-xs text-zinc-700">
-          {JSON.stringify(record.payload, null, 2)}
-        </pre>
-      </div>
-    </main>
+    <PublicSolutionClient
+      slug={record.slug}
+      name={record.name}
+      solutionType={record.solutionType}
+      payload={record.payload}
+      passcodeLocked={passcodeLocked}
+    />
   );
 }

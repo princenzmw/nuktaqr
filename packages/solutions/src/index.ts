@@ -10,3 +10,9 @@ export {
   buildGs1DigitalLink,
   type VCardInput,
 } from "./serializers";
+export {
+  SOLUTION_FIELDS,
+  getFieldsForSolution,
+  buildDirectQrContent,
+  type SolutionField,
+} from "./fields";
