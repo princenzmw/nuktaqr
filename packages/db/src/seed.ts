@@ -2,11 +2,18 @@ import { config } from "dotenv";
 config({ path: "../../.env" });
 config();
 
+import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, sql, users, workspaces, workspaceMembers, folders, qrCodes } from "./index";
 
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
 async function seed() {
-  console.log("Seeding NuktaQR default workspace...");
+  console.log("Seeding NuktaQR default admin & workspace...");
 
   let [user] = await db
     .select()
@@ -20,7 +27,14 @@ async function seed() {
       .values({
         email: "admin@nzamuwe.com",
         name: "NuktaQR Admin",
+        passwordHash: hashPassword("NuktaQR2026!"),
       })
+      .returning();
+  } else if (!user.passwordHash) {
+    [user] = await db
+      .update(users)
+      .set({ passwordHash: hashPassword("NuktaQR2026!") })
+      .where(eq(users.id, user.id))
       .returning();
   }
 
@@ -89,7 +103,9 @@ async function seed() {
     }
   }
 
-  console.log("Seed complete. Demo workspace ID:", workspace?.id);
+  console.log("Seed complete.");
+  console.log("Demo login: admin@nzamuwe.com / NuktaQR2026!");
+  console.log("Demo workspace ID:", workspace?.id);
   await sql.end();
 }
 
