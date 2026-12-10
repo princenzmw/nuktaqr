@@ -1,0 +1,32 @@
+{
+  "name": "nuktaqr",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Open-source, self-hostable dynamic QR code, digital business card, landing page, analytics, and bulk management platform.",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @nuktaqr/db db:generate",
+    "db:migrate": "pnpm --filter @nuktaqr/db db:migrate",
+    "db:push": "pnpm --filter @nuktaqr/db db:push",
+    "db:studio": "pnpm --filter @nuktaqr/db db:studio",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "mcp:dev": "pnpm --filter @nuktaqr/mcp-server start:mcp",
+    "db:seed": "pnpm --filter @nuktaqr/db db:seed"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2",
+    "@types/node": "^22.10.1"
+  }
+}

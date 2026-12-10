@@ -1,0 +1,57 @@
+﻿services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nuktaqr-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nuktaqr
+      POSTGRES_PASSWORD: nuktaqr_dev_password
+      POSTGRES_DB: nuktaqr
+    ports:
+      - "5432:5432"
+    volumes:
+      - nuktaqr_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nuktaqr"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: nuktaqr-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - nuktaqr_redis_data:/data
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: nuktaqr-rustfs
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin123456
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - nuktaqr_rustfs_data:/data
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: nuktaqr-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  nuktaqr_pg_data:
+  nuktaqr_redis_data:
+  nuktaqr_rustfs_data:

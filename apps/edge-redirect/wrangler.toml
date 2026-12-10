@@ -1,0 +1,10 @@
+name = "nuktaqr-edge-redirect"
+main = "src/index.ts"
+compatibility_date = "2026-12-10"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_ORIGIN = "http://localhost:3000"
+# Production example:
+# APP_ORIGIN = "https://qr.nzamuwe.com"
+# routes = [{ pattern = "q.nzamuwe.com/*", zone_name = "nzamuwe.com" }]
