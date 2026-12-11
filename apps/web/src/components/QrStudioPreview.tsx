@@ -417,7 +417,7 @@ export function QrStudioPreview() {
       <div className="flex flex-col items-center justify-between rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm lg:col-span-5">
         <div className="flex flex-1 items-center justify-center py-4">
           {svgMarkup ? (
-            <div className="w-72" dangerouslySetInnerHTML={{ __html: svgMarkup }} />
+            <div className="w-72 max-w-full [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: svgMarkup }} />
           ) : (
             <p className="text-sm text-zinc-500">Rendering preview...</p>
           )}
