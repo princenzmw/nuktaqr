@@ -15,8 +15,8 @@ const BODY_SHAPES = [
   { id: "classy", label: "Classy" },
   { id: "diamond", label: "Diamond" },
   { id: "star", label: "Star" },
-  { id: "fluid", label: "Fluid" },
-  { id: "edge-cut", label: "Edge Cut" },
+  { id: "extra-rounded", label: "Extra Round" },
+  { id: "vertical-bars", label: "Bars" },
 ];
 
 const EYE_FRAMES = [
@@ -24,15 +24,25 @@ const EYE_FRAMES = [
   { id: "rounded", label: "Rounded" },
   { id: "circle", label: "Circle" },
   { id: "leaf", label: "Leaf" },
-  { id: "shield", label: "Shield" },
+  { id: "diamond", label: "Diamond" },
+];
+
+const EYE_BALLS = [
+  { id: "square", label: "Square" },
+  { id: "rounded", label: "Rounded" },
+  { id: "circle", label: "Circle" },
+  { id: "diamond", label: "Diamond" },
 ];
 
 const FRAME_STYLES = [
   { id: "none", label: "None" },
   { id: "scan-me-bottom", label: "Bottom Banner" },
   { id: "scan-me-top", label: "Top Banner" },
-  { id: "pill-badge", label: "Pill Badge" },
-  { id: "card-3d", label: "3D Card" },
+  { id: "ribbon", label: "Ribbon" },
+  { id: "pill", label: "Pill Badge" },
+  { id: "bubble", label: "Bubble" },
+  { id: "phone", label: "Phone" },
+  { id: "3d-card", label: "3D Card" },
 ];
 
 const COLOR_PRESETS = [
@@ -146,7 +156,7 @@ export function QrStudioPreview() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          content: directContent,
+          data: directContent,
           format: "svg",
           design: designPayload,
         }),
@@ -201,7 +211,7 @@ export function QrStudioPreview() {
     const res = await fetch("/api/v1/qr/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: directContent, format, design: designPayload }),
+      body: JSON.stringify({ data: directContent, format, design: designPayload }),
     });
     if (!res.ok) return;
     const blob = await res.blob();
@@ -361,6 +371,23 @@ export function QrStudioPreview() {
 
             {fields.map((field) => {
               const val = String(payload[field.key] ?? "");
+              if (field.type === "checkbox") {
+                const checked = Boolean(payload[field.key]);
+                return (
+                  <label
+                    key={field.key}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] px-3 py-2 text-xs font-medium text-[#0E1726] sm:col-span-2"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.checked }))}
+                      className="h-4 w-4 rounded border-slate-300 accent-[#0D6E6E]"
+                    />
+                    <span>{field.label}</span>
+                  </label>
+                );
+              }
               return (
                 <div key={field.key} className={field.type === "textarea" ? "sm:col-span-2" : ""}>
                   <label className="mb-1 block text-xs font-medium text-[#526075]">
@@ -523,7 +550,7 @@ export function QrStudioPreview() {
             <div>
               <span className="mb-1.5 block text-xs font-medium text-[#526075]">Corner eye center</span>
               <div className="flex flex-wrap gap-1.5">
-                {EYE_FRAMES.map((e) => (
+                {EYE_BALLS.map((e) => (
                   <button
                     key={e.id}
                     type="button"
