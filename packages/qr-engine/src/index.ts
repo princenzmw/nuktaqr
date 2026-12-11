@@ -4,7 +4,19 @@ export {
   type QrDesignConfig,
   type QrExportFormat,
 } from "./types";
-export { renderQrSvg, renderQrEps, renderQrPdf } from "./renderer";
+export {
+  renderQrSvg,
+  renderQrEps,
+  renderQrPdf,
+  buildUnionedSquarePath,
+  type PdfPrepressOptions,
+} from "./renderer";
+export {
+  analyzeQrConfidence,
+  computeContrastRatio,
+  type QrConfidenceReport,
+} from "./confidence";
+export { renderCalibrationProofSheetPdf } from "./proof-sheet";
 export {
   renderBulkPrintSheetPdf,
   type PrintSheetItem,

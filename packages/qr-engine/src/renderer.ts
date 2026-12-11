@@ -1,6 +1,12 @@
 import QRCode from "qrcode";
 import { qrDesignSchema, type QrDesignConfig } from "./types";
 
+export interface PdfPrepressOptions {
+  colorSpace?: "rgb" | "cmyk";
+  bleedMm?: number;
+  cropMarks?: boolean;
+}
+
 function escapeXml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -15,6 +21,86 @@ function isFinderZone(row: number, col: number, count: number): boolean {
   const topRight = row < 7 && col >= count - 7;
   const bottomLeft = row >= count - 7 && col < 7;
   return topLeft || topRight || bottomLeft;
+}
+
+/**
+ * Traces a boolean matrix of active QR modules into a single SVG 1.1 unioned <path>
+ * by extracting boundary edges and stitching closed contour loops.
+ * Eliminates hairline seams between adjacent square modules in Illustrator/Figma/Affinity.
+ */
+export function buildUnionedSquarePath(
+  isDark: (r: number, c: number) => boolean,
+  count: number,
+  originX: number,
+  originY: number,
+  moduleSize: number
+): string {
+  const edges = new Map<string, Array<[number, number]>>();
+  const addEdge = (x1: number, y1: number, x2: number, y2: number) => {
+    const key = `${x1},${y1}`;
+    const list = edges.get(key);
+    if (list) list.push([x2, y2]);
+    else edges.set(key, [[x2, y2]]);
+  };
+
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (!isDark(r, c)) continue;
+      // Top edge (left -> right)
+      if (r === 0 || !isDark(r - 1, c)) addEdge(c, r, c + 1, r);
+      // Right edge (top -> bottom)
+      if (c === count - 1 || !isDark(r, c + 1)) addEdge(c + 1, r, c + 1, r + 1);
+      // Bottom edge (right -> left)
+      if (r === count - 1 || !isDark(r + 1, c)) addEdge(c + 1, r + 1, c, r + 1);
+      // Left edge (bottom -> top)
+      if (c === 0 || !isDark(r, c - 1)) addEdge(c, r + 1, c, r);
+    }
+  }
+
+  const commands: string[] = [];
+  for (const [startKey, startList] of edges.entries()) {
+    while (startList.length > 0) {
+      const [sx, sy] = startKey.split(",").map(Number) as [number, number];
+      let next = startList.pop()!;
+      const pts: Array<[number, number]> = [[sx, sy], next];
+
+      while (next[0] !== sx || next[1] !== sy) {
+        const curKey = `${next[0]},${next[1]}`;
+        const candidates = edges.get(curKey);
+        if (!candidates || candidates.length === 0) break;
+        next = candidates.pop()!;
+        pts.push(next);
+      }
+
+      // Simplify collinear points along straight runs
+      const simplified: Array<[number, number]> = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const prev = simplified[simplified.length - 1];
+        const curr = pts[i]!;
+        const nxt = pts[i + 1]!;
+        if (prev && ((prev[0] === curr[0] && curr[0] === nxt[0]) || (prev[1] === curr[1] && curr[1] === nxt[1]))) {
+          continue;
+        }
+        simplified.push(curr);
+      }
+
+      if (simplified.length >= 3) {
+        const [p0x, p0y] = simplified[0]!;
+        let sub = `M${originX + p0x * moduleSize} ${originY + p0y * moduleSize}`;
+        for (let i = 1; i < simplified.length; i++) {
+          const [px, py] = simplified[i]!;
+          const [lx, ly] = simplified[i - 1]!;
+          if (px === lx) sub += `V${originY + py * moduleSize}`;
+          else if (py === ly) sub += `H${originX + px * moduleSize}`;
+          else sub += `L${originX + px * moduleSize} ${originY + py * moduleSize}`;
+        }
+        sub += "Z";
+        commands.push(sub);
+      }
+    }
+  }
+
+  return commands.join(" ");
 }
 
 function renderEye(
@@ -105,7 +191,6 @@ function renderOuterShapeBackdrop(
     return `<polygon points="${pts}" fill="${bg}" stroke="${color}" stroke-width="8" />`;
   }
 
-  // Themed badge frames for remaining silhouettes (coffee, food, leaf, cart, gift, cake, flower, cat, dog, truck, video, party, medical, apparel, badge)
   const label = shape.toUpperCase();
   return `
     <rect x="6" y="6" width="${w - 12}" height="${h - 12}" rx="34" fill="${bg}" stroke="${color}" stroke-width="10" stroke-dasharray="${shape === "gift" || shape === "party" ? "18 8" : "none"}" />
@@ -115,9 +200,8 @@ function renderOuterShapeBackdrop(
 }
 
 /**
- * Generates a print-ready styled vector SVG QR code supporting 8 body shapes,
- * 5 eye styles, gradients, 20+ outer shapes, CTA stickers, 3D card styling,
- * logo embeds, and Decorate Your Picture (brochure background overlay).
+ * Generates an Adobe Illustrator-compatible SVG 1.1 QR code.
+ * Uses boolean-unioned single-<path> geometry for square body shapes to eliminate hairline seams.
  */
 export function renderQrSvg(data: string, rawDesign: Partial<QrDesignConfig> = {}): string {
   const design = qrDesignSchema.parse(rawDesign);
@@ -145,62 +229,82 @@ export function renderQrSvg(data: string, rawDesign: Partial<QrDesignConfig> = {
   const centerStart = Math.floor(count * (0.5 - design.logoScale / 2));
   const centerEnd = Math.ceil(count * (0.5 + design.logoScale / 2));
 
-  const bodyParts: string[] = [];
-  for (let r = 0; r < count; r++) {
-    for (let c = 0; c < count; c++) {
-      if (!qr.modules.get(r, c)) continue;
-      if (isFinderZone(r, c, count)) continue;
-      if (
-        design.logoUrl &&
-        r >= centerStart &&
-        r < centerEnd &&
-        c >= centerStart &&
-        c < centerEnd
-      ) {
-        continue;
-      }
+  const isBodyModuleDark = (r: number, c: number): boolean => {
+    if (!qr.modules.get(r, c)) return false;
+    if (isFinderZone(r, c, count)) return false;
+    if (
+      design.logoUrl &&
+      r >= centerStart &&
+      r < centerEnd &&
+      c >= centerStart &&
+      c < centerEnd
+    ) {
+      return false;
+    }
+    return true;
+  };
 
-      const x = quietZone + c * moduleSize;
-      const y = qrOffsetY + quietZone + r * moduleSize;
+  let bodyMarkup = "";
+  if (design.bodyShape === "square") {
+    const unionPath = buildUnionedSquarePath(
+      isBodyModuleDark,
+      count,
+      quietZone,
+      qrOffsetY + quietZone,
+      moduleSize
+    );
+    bodyMarkup = unionPath
+      ? `<path d="${unionPath}" fill="${fillRef}" fill-rule="evenodd" />`
+      : "";
+  } else {
+    const bodyParts: string[] = [];
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (!isBodyModuleDark(r, c)) continue;
 
-      if (design.bodyShape === "dots") {
-        bodyParts.push(
-          `<circle cx="${x + moduleSize / 2}" cy="${y + moduleSize / 2}" r="${moduleSize * 0.44}" fill="${fillRef}" />`
-        );
-      } else if (design.bodyShape === "diamond") {
-        const cx = x + moduleSize / 2;
-        const cy = y + moduleSize / 2;
-        const h = moduleSize * 0.48;
-        bodyParts.push(
-          `<polygon points="${cx},${cy - h} ${cx + h},${cy} ${cx},${cy + h} ${cx - h},${cy}" fill="${fillRef}" />`
-        );
-      } else if (design.bodyShape === "star") {
-        const cx = x + moduleSize / 2;
-        const cy = y + moduleSize / 2;
-        const r1 = moduleSize * 0.5;
-        const r2 = moduleSize * 0.24;
-        const pts = Array.from({ length: 8 }, (_, i) => {
-          const a = (Math.PI / 4) * i;
-          const rad = i % 2 === 0 ? r1 : r2;
-          return `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`;
-        }).join(" ");
-        bodyParts.push(`<polygon points="${pts}" fill="${fillRef}" />`);
-      } else if (design.bodyShape === "vertical-bars") {
-        bodyParts.push(
-          `<rect x="${x + 1.5}" y="${y}" width="${moduleSize - 3}" height="${moduleSize + 0.5}" rx="3" fill="${fillRef}" />`
-        );
-      } else {
-        const rx =
-          design.bodyShape === "extra-rounded"
-            ? moduleSize * 0.42
-            : design.bodyShape === "rounded" || design.bodyShape === "classy"
-              ? moduleSize * 0.28
-              : 0;
-        bodyParts.push(
-          `<rect x="${x}" y="${y}" width="${moduleSize}" height="${moduleSize}" rx="${rx}" fill="${fillRef}" />`
-        );
+        const x = quietZone + c * moduleSize;
+        const y = qrOffsetY + quietZone + r * moduleSize;
+
+        if (design.bodyShape === "dots") {
+          bodyParts.push(
+            `<circle cx="${x + moduleSize / 2}" cy="${y + moduleSize / 2}" r="${moduleSize * 0.44}" fill="${fillRef}" />`
+          );
+        } else if (design.bodyShape === "diamond") {
+          const cx = x + moduleSize / 2;
+          const cy = y + moduleSize / 2;
+          const h = moduleSize * 0.48;
+          bodyParts.push(
+            `<polygon points="${cx},${cy - h} ${cx + h},${cy} ${cx},${cy + h} ${cx - h},${cy}" fill="${fillRef}" />`
+          );
+        } else if (design.bodyShape === "star") {
+          const cx = x + moduleSize / 2;
+          const cy = y + moduleSize / 2;
+          const r1 = moduleSize * 0.5;
+          const r2 = moduleSize * 0.24;
+          const pts = Array.from({ length: 8 }, (_, i) => {
+            const a = (Math.PI / 4) * i;
+            const rad = i % 2 === 0 ? r1 : r2;
+            return `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`;
+          }).join(" ");
+          bodyParts.push(`<polygon points="${pts}" fill="${fillRef}" />`);
+        } else if (design.bodyShape === "vertical-bars") {
+          bodyParts.push(
+            `<rect x="${x + 1.5}" y="${y}" width="${moduleSize - 3}" height="${moduleSize + 0.5}" rx="3" fill="${fillRef}" />`
+          );
+        } else {
+          const rx =
+            design.bodyShape === "extra-rounded"
+              ? moduleSize * 0.42
+              : design.bodyShape === "rounded" || design.bodyShape === "classy"
+                ? moduleSize * 0.28
+                : 0;
+          bodyParts.push(
+            `<rect x="${x}" y="${y}" width="${moduleSize}" height="${moduleSize}" rx="${rx}" fill="${fillRef}" />`
+          );
+        }
       }
     }
+    bodyMarkup = bodyParts.join("\n      ");
   }
 
   const eyes = [
@@ -224,9 +328,10 @@ export function renderQrSvg(data: string, rawDesign: Partial<QrDesignConfig> = {
   const logoSize = qrSpan * design.logoScale;
   const logoX = (totalWidth - logoSize) / 2;
   const logoY = qrOffsetY + (qrBoxSize - logoSize) / 2;
+  const safeLogoUrl = design.logoUrl ? escapeXml(design.logoUrl) : "";
   const logoMarkup = design.logoUrl
     ? `<rect x="${logoX - 6}" y="${logoY - 6}" width="${logoSize + 12}" height="${logoSize + 12}" rx="12" fill="${design.backgroundColor}" />
-       <image href="${escapeXml(design.logoUrl)}" x="${logoX}" y="${logoY}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet" />`
+       <image xlink:href="${safeLogoUrl}" href="${safeLogoUrl}" x="${logoX}" y="${logoY}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet" />`
     : "";
 
   const frameY = design.frameStyle === "scan-me-top" ? 14 : qrBoxSize + 10;
@@ -272,14 +377,13 @@ export function renderQrSvg(data: string, rawDesign: Partial<QrDesignConfig> = {
   const coreGroup = `
     <g ${design.frameStyle === "3d-card" ? 'filter="url(#nuktaqr-3d)"' : ""}>
       ${renderOuterShapeBackdrop(design.outerShape, totalWidth, totalHeight, design.frameColor, design.backgroundColor)}
-      ${bodyParts.join("\n      ")}
+      ${bodyMarkup}
       ${eyes}
       ${logoMarkup}
       ${frameMarkup}
     </g>
   `;
 
-  // Decorate Your Picture / Brochure QR mode
   if (design.backgroundImageUrl) {
     const canvasW = 1000;
     const canvasH = 1000;
@@ -289,11 +393,12 @@ export function renderQrSvg(data: string, rawDesign: Partial<QrDesignConfig> = {
     const oy = (canvasH * design.qrOverlayY) / 100 - overlayH / 2;
     const scaleX = overlayW / totalWidth;
     const scaleY = overlayH / totalHeight;
+    const safeBg = escapeXml(design.backgroundImageUrl);
 
     return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${design.size}" height="${design.size}" viewBox="0 0 ${canvasW} ${canvasH}" role="img" aria-label="NuktaQR Brochure Code">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${design.size}" height="${design.size}" viewBox="0 0 ${canvasW} ${canvasH}" role="img" aria-label="NuktaQR Brochure Code">
   ${defs}
-  <image href="${escapeXml(design.backgroundImageUrl)}" x="0" y="0" width="${canvasW}" height="${canvasH}" preserveAspectRatio="xMidYMid slice" />
+  <image xlink:href="${safeBg}" href="${safeBg}" x="0" y="0" width="${canvasW}" height="${canvasH}" preserveAspectRatio="xMidYMid slice" />
   <g transform="translate(${ox.toFixed(1)} ${oy.toFixed(1)}) scale(${scaleX.toFixed(4)} ${scaleY.toFixed(4)})" opacity="${design.qrOverlayOpacity}">
     ${coreGroup}
   </g>
@@ -301,7 +406,7 @@ export function renderQrSvg(data: string, rawDesign: Partial<QrDesignConfig> = {
   }
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${design.size}" height="${Math.round((design.size * totalHeight) / totalWidth)}" viewBox="0 0 ${totalWidth} ${totalHeight}" role="img" aria-label="NuktaQR Code">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${design.size}" height="${Math.round((design.size * totalHeight) / totalWidth)}" viewBox="0 0 ${totalWidth} ${totalHeight}" role="img" aria-label="NuktaQR Code">
   ${defs}
   ${coreGroup}
 </svg>`;
@@ -349,34 +454,87 @@ function hexToRgbUnit(hex: string): [number, number, number] {
   return [Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 0, Number.isFinite(b) ? b : 0];
 }
 
+function rgbToCmyk(r: number, g: number, b: number): [number, number, number, number] {
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 0.999) return [0, 0, 0, 1];
+  const c = (1 - r - k) / (1 - k);
+  const m = (1 - g - k) / (1 - k);
+  const y = (1 - b - k) / (1 - k);
+  return [c, m, y, k];
+}
+
 /**
- * Pure-TypeScript vector PDF 1.4 generator (zero native deps, crisp print quality at any DPI).
+ * Pure-TypeScript vector PDF 1.4 generator supporting RGB or DeviceCMYK color space,
+ * optional 3mm print bleed, and vector crop marks.
  */
-export function renderQrPdf(data: string, rawDesign: Partial<QrDesignConfig> = {}): Uint8Array {
+export function renderQrPdf(
+  data: string,
+  rawDesign: Partial<QrDesignConfig> = {},
+  prepress: PdfPrepressOptions = {}
+): Uint8Array {
   const design = qrDesignSchema.parse(rawDesign);
   const qr = QRCode.create(data || "https://q.nzamuwe.com", {
     errorCorrectionLevel: design.errorCorrectionLevel,
   });
 
+  const colorSpace = prepress.colorSpace ?? "rgb";
+  const bleedPt = ((prepress.bleedMm ?? 0) * 72) / 25.4;
+  const cropMarks = Boolean(prepress.cropMarks);
+  const markPad = cropMarks ? 18 : 0;
+
   const count = qr.modules.size;
-  const pageSize = 400;
+  const trimSize = 400;
+  const pageSize = trimSize + (bleedPt + markPad) * 2;
+  const trimOrigin = bleedPt + markPad;
   const marginPt = 36;
-  const modulePt = (pageSize - marginPt * 2) / count;
+  const modulePt = (trimSize - marginPt * 2) / count;
+
   const [fr, fg, fb] = hexToRgbUnit(design.foregroundColor);
   const [br, bg, bb] = hexToRgbUnit(design.backgroundColor);
 
+  const fillColorOp = (r: number, g: number, b: number) => {
+    if (colorSpace === "cmyk") {
+      const [c, m, y, k] = rgbToCmyk(r, g, b);
+      return `${c.toFixed(3)} ${m.toFixed(3)} ${y.toFixed(3)} ${k.toFixed(3)} k`;
+    }
+    return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`;
+  };
+
   const ops: string[] = [
-    `${br.toFixed(3)} ${bg.toFixed(3)} ${bb.toFixed(3)} rg`,
-    `0 0 ${pageSize} ${pageSize} re f`,
-    `${fr.toFixed(3)} ${fg.toFixed(3)} ${fb.toFixed(3)} rg`,
+    fillColorOp(br, bg, bb),
+    `${markPad.toFixed(2)} ${markPad.toFixed(2)} ${(trimSize + bleedPt * 2).toFixed(2)} ${(trimSize + bleedPt * 2).toFixed(2)} re f`,
+    fillColorOp(fr, fg, fb),
   ];
 
   for (let r = 0; r < count; r++) {
     for (let c = 0; c < count; c++) {
       if (!qr.modules.get(r, c)) continue;
-      const x = marginPt + c * modulePt;
-      const y = pageSize - marginPt - (r + 1) * modulePt;
+      const x = trimOrigin + marginPt + c * modulePt;
+      const y = trimOrigin + trimSize - marginPt - (r + 1) * modulePt;
       ops.push(`${x.toFixed(2)} ${y.toFixed(2)} ${modulePt.toFixed(2)} ${modulePt.toFixed(2)} re f`);
+    }
+  }
+
+  if (cropMarks) {
+    const strokeOp = colorSpace === "cmyk" ? "0 0 0 1 K 0.5 w" : "0 0 0 RG 0.5 w";
+    ops.push(strokeOp);
+    const t0 = trimOrigin;
+    const t1 = trimOrigin + trimSize;
+    const len = 10;
+    const gap = 4;
+    // 4-corner crop marks
+    const lines: Array<[number, number, number, number]> = [
+      [t0 - gap - len, t0, t0 - gap, t0],
+      [t0, t0 - gap - len, t0, t0 - gap],
+      [t1 + gap, t0, t1 + gap + len, t0],
+      [t1, t0 - gap - len, t1, t0 - gap],
+      [t0 - gap - len, t1, t0 - gap, t1],
+      [t0, t1 + gap, t0, t1 + gap + len],
+      [t1 + gap, t1, t1 + gap + len, t1],
+      [t1, t1 + gap, t1, t1 + gap + len],
+    ];
+    for (const [x1, y1, x2, y2] of lines) {
+      ops.push(`${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`);
     }
   }
 
@@ -384,7 +542,7 @@ export function renderQrPdf(data: string, rawDesign: Partial<QrDesignConfig> = {
   const objects = [
     "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
     "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageSize} ${pageSize}] /Contents 4 0 R >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageSize.toFixed(2)} ${pageSize.toFixed(2)}] /TrimBox [${trimOrigin.toFixed(2)} ${trimOrigin.toFixed(2)} ${(trimOrigin + trimSize).toFixed(2)} ${(trimOrigin + trimSize).toFixed(2)}] /Contents 4 0 R >>\nendobj\n`,
     `4 0 obj\n<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}\nendstream\nendobj\n`,
   ];
 
