@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   QR_SOLUTIONS,
   getFieldsForSolution,
@@ -8,8 +8,60 @@ import {
 } from "@nuktaqr/solutions";
 import { OUTER_SHAPES } from "@nuktaqr/qr-engine";
 
+const BODY_SHAPES = [
+  { id: "square", label: "Square" },
+  { id: "rounded", label: "Rounded" },
+  { id: "dots", label: "Dots" },
+  { id: "classy", label: "Classy" },
+  { id: "diamond", label: "Diamond" },
+  { id: "star", label: "Star" },
+  { id: "fluid", label: "Fluid" },
+  { id: "edge-cut", label: "Edge Cut" },
+];
+
+const EYE_FRAMES = [
+  { id: "square", label: "Square" },
+  { id: "rounded", label: "Rounded" },
+  { id: "circle", label: "Circle" },
+  { id: "leaf", label: "Leaf" },
+  { id: "shield", label: "Shield" },
+];
+
+const FRAME_STYLES = [
+  { id: "none", label: "None" },
+  { id: "scan-me-bottom", label: "Bottom Banner" },
+  { id: "scan-me-top", label: "Top Banner" },
+  { id: "pill-badge", label: "Pill Badge" },
+  { id: "card-3d", label: "3D Card" },
+];
+
+const COLOR_PRESETS = [
+  { name: "Ink", fg: "#0E1726", bg: "#FFFFFF" },
+  { name: "Teal", fg: "#0D6E6E", bg: "#FFFFFF" },
+  { name: "Cobalt", fg: "#1D4ED8", bg: "#FFFFFF" },
+  { name: "Forest", fg: "#166534", bg: "#FFFFFF" },
+  { name: "Crimson", fg: "#991B1B", bg: "#FFFFFF" },
+];
+
+function hexToLuminance(hex: string): number {
+  const clean = hex.replace("#", "").trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 0.5;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const toLin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+}
+
+function getContrastRatio(fg: string, bg: string): number {
+  const l1 = hexToLuminance(fg);
+  const l2 = hexToLuminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
 export function QrStudioPreview() {
   const [name, setName] = useState("My Branded QR");
+  const [solutionCategory, setSolutionCategory] = useState("all");
   const [solutionType, setSolutionType] = useState("digital-business-card");
   const [mode, setMode] = useState<"dynamic" | "static">("dynamic");
   const [payload, setPayload] = useState<Record<string, unknown>>({
@@ -22,11 +74,11 @@ export function QrStudioPreview() {
   const [passcode, setPasscode] = useState("");
   const [bodyShape, setBodyShape] = useState("rounded");
   const [eyeFrameShape, setEyeFrameShape] = useState("rounded");
-  const [eyeBallShape] = useState("circle");
+  const [eyeBallShape, setEyeBallShape] = useState("circle");
   const [outerShape, setOuterShape] = useState("none");
   const [frameStyle, setFrameStyle] = useState("scan-me-bottom");
   const [frameText, setFrameText] = useState("SCAN ME");
-  const [fgColor, setFgColor] = useState("#111827");
+  const [fgColor, setFgColor] = useState("#0E1726");
   const [fgGradEnd, setFgGradEnd] = useState("");
   const [bgColor, setBgColor] = useState("#FFFFFF");
   const [logoUrl, setLogoUrl] = useState("");
@@ -36,56 +88,120 @@ export function QrStudioPreview() {
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(["all"]);
+    for (const s of QR_SOLUTIONS) set.add(s.category);
+    return Array.from(set);
+  }, []);
+
+  const filteredSolutions = useMemo(() => {
+    if (solutionCategory === "all") return QR_SOLUTIONS;
+    return QR_SOLUTIONS.filter((s) => s.category === solutionCategory);
+  }, [solutionCategory]);
 
   const fields = getFieldsForSolution(solutionType);
   const directContent =
     buildDirectQrContent(solutionType, payload) ??
     String(payload.targetUrl || "https://q.nzamuwe.com/demo");
 
-  const designPayload = {
-    bodyShape,
-    eyeFrameShape,
-    eyeBallShape,
-    outerShape,
-    frameStyle,
-    frameText,
-    foregroundColor: fgColor,
-    ...(fgGradEnd ? { foregroundGradientEnd: fgGradEnd } : {}),
-    backgroundColor: bgColor,
-    frameColor: fgColor,
-    ...(logoUrl.trim() ? { logoUrl: logoUrl.trim() } : {}),
-    ...(bgImageUrl.trim() ? { backgroundImageUrl: bgImageUrl.trim() } : {}),
-  };
+  const contrastRatio = useMemo(() => getContrastRatio(fgColor, bgColor), [fgColor, bgColor]);
+  const lowContrast = contrastRatio < 3.0;
 
-  async function renderPreview() {
+  const designPayload = useMemo(
+    () => ({
+      bodyShape,
+      eyeFrameShape,
+      eyeBallShape,
+      outerShape,
+      frameStyle,
+      frameText,
+      foregroundColor: fgColor,
+      ...(fgGradEnd ? { foregroundGradientEnd: fgGradEnd } : {}),
+      backgroundColor: bgColor,
+      ...(logoUrl ? { logoUrl } : {}),
+      ...(bgImageUrl ? { backgroundImageUrl: bgImageUrl } : {}),
+    }),
+    [
+      bodyShape,
+      eyeFrameShape,
+      eyeBallShape,
+      outerShape,
+      frameStyle,
+      frameText,
+      fgColor,
+      fgGradEnd,
+      bgColor,
+      logoUrl,
+      bgImageUrl,
+    ]
+  );
+
+  const renderPreview = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/v1/qr/render", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          data: directContent,
+          content: directContent,
           format: "svg",
           design: designPayload,
         }),
       });
-      if (res.ok) setSvgMarkup(await res.text());
+      if (res.ok) {
+        setSvgMarkup(await res.text());
+      }
     } finally {
       setLoading(false);
     }
-  }
+  }, [directContent, designPayload]);
 
+  // Debounced instant live preview (350ms)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    void renderPreview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      void renderPreview();
+    }, 350);
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [renderPreview]);
+
+  async function handleLogoUpload(file: File | undefined) {
+    if (!file) return;
+    setUploadingLogo(true);
+    setStatusMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/v1/assets", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg({
+          type: "error",
+          text: res.status === 401 ? "Sign in first to upload assets to R2." : (data.error ?? "Upload failed"),
+        });
+        return;
+      }
+      const url = data.data?.url || data.url;
+      if (url) {
+        setLogoUrl(url);
+        setStatusMsg({ type: "ok", text: "Logo uploaded to Cloudflare R2 and applied." });
+      }
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
 
   async function downloadVector(format: "svg" | "pdf" | "eps") {
     const res = await fetch("/api/v1/qr/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data: directContent, format, design: designPayload }),
+      body: JSON.stringify({ content: directContent, format, design: designPayload }),
     });
     if (!res.ok) return;
     const blob = await res.blob();
@@ -97,22 +213,24 @@ export function QrStudioPreview() {
     URL.revokeObjectURL(url);
   }
 
-  function downloadHighResPng() {
+  async function downloadHighResPng() {
     if (!svgMarkup) return;
-    const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(svgBlob);
+    const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
       const canvas = document.createElement("canvas");
-      const aspect = img.height / (img.width || 1);
       canvas.width = pngResolution;
-      canvas.height = Math.round(pngResolution * aspect);
+      canvas.height = Math.round((img.height / img.width) * pngResolution) || pngResolution;
       const ctx = canvas.getContext("2d");
       if (ctx) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngUrl = canvas.toDataURL("image/png");
         const a = document.createElement("a");
-        a.href = canvas.toDataURL("image/png");
+        a.href = pngUrl;
         a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "nuktaqr"}-${pngResolution}px.png`;
         a.click();
       }
@@ -132,327 +250,472 @@ export function QrStudioPreview() {
           name,
           mode,
           solutionType,
-          targetUrl: typeof payload.targetUrl === "string" && payload.targetUrl ? payload.targetUrl : undefined,
+          targetUrl: typeof payload.targetUrl === "string" ? payload.targetUrl : undefined,
           payload,
           designConfig: designPayload,
-          passcode: passcode.trim() ? passcode.trim() : undefined,
+          passcode: passcode.trim() || undefined,
         }),
       });
-      if (res.status === 401) {
-        setStatusMsg("Sign in at /login first to save QR codes to your dashboard.");
-        return;
-      }
+      const data = await res.json();
       if (!res.ok) {
-        const err = await res.json();
-        setStatusMsg(`Save failed: ${JSON.stringify(err.error)}`);
+        setStatusMsg({
+          type: "error",
+          text: res.status === 401 ? "Sign in first to save QR codes to your dashboard." : (data.error ?? "Save failed"),
+        });
         return;
       }
-      const { data } = await res.json();
-      setStatusMsg(`Saved! Live page: /p/${data.slug}`);
+      const slug = data.data?.slug;
+      const shortDomain = process.env.NEXT_PUBLIC_SHORT_DOMAIN || "https://q.nzamuwe.com";
+      setStatusMsg({
+        type: "ok",
+        text: `Saved. Short link: ${shortDomain.replace(/\/+$/, "")}/${slug}`,
+      });
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-12">
-      <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm lg:col-span-7">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">NuktaQR Studio ({QR_SOLUTIONS.length} Solutions)</h2>
-          <div className="flex rounded-lg border border-zinc-200 p-0.5 text-xs">
-            {(["dynamic", "static"] as const).map((m) => (
+    <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+      {/* Left Studio Controls */}
+      <div className="space-y-6 lg:col-span-7">
+        {/* Solution Selector */}
+        <section className="rounded-2xl border border-[#E2E7EE] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-[#0E1726]">1. Choose solution</h2>
+            <div className="inline-flex rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] p-0.5 text-xs">
               <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={`rounded-md px-3 py-1 font-medium capitalize ${
-                  mode === m ? "bg-zinc-900 text-white" : "text-zinc-600"
+                type="button"
+                onClick={() => setMode("dynamic")}
+                className={`rounded-md px-3 py-1 font-medium ${
+                  mode === "dynamic" ? "bg-[#0D6E6E] text-white" : "text-[#526075]"
                 }`}
               >
-                {m}
+                Dynamic
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("static")}
+                className={`rounded-md px-3 py-1 font-medium ${
+                  mode === "static" ? "bg-[#0D6E6E] text-white" : "text-[#526075]"
+                }`}
+              >
+                Static
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSolutionCategory(cat)}
+                className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition-colors ${
+                  solutionCategory === cat
+                    ? "bg-[#0E1726] text-white"
+                    : "bg-[#F7F8FA] text-[#526075] hover:bg-slate-200/70"
+                }`}
+              >
+                {cat}
               </button>
             ))}
           </div>
-        </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">QR Name</label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-            />
+          <div className="mt-3 grid max-h-52 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
+            {filteredSolutions.map((sol) => {
+              const selected = sol.id === solutionType;
+              return (
+                <button
+                  key={sol.id}
+                  type="button"
+                  onClick={() => setSolutionType(sol.id)}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                    selected
+                      ? "border-[#0D6E6E] bg-[#0D6E6E]/8 font-semibold text-[#0D6E6E]"
+                      : "border-[#E2E7EE] bg-white text-[#0E1726] hover:border-slate-300 hover:bg-[#F7F8FA]"
+                  }`}
+                >
+                  <span className="block truncate">{sol.name}</span>
+                  <span className="mt-0.5 block truncate text-[11px] font-normal capitalize text-[#526075]">
+                    {sol.category}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Solution Type</label>
-            <select
-              value={solutionType}
-              onChange={(e) => {
-                setSolutionType(e.target.value);
-                setPayload({});
-              }}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-            >
-              {QR_SOLUTIONS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.category})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+        </section>
 
-        {/* Dynamic Solution-Specific Fields */}
-        <div className="space-y-3 rounded-xl bg-zinc-50 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            Solution Content Fields
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {fields.map((f) => (
-              <div key={f.key} className={f.type === "textarea" ? "sm:col-span-2" : ""}>
-                {f.type === "checkbox" ? (
-                  <label className="flex items-center gap-2 text-xs font-medium text-zinc-700">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(payload[f.key])}
-                      onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.checked }))}
-                    />
-                    {f.label}
+        {/* Content Fields */}
+        <section className="rounded-2xl border border-[#E2E7EE] bg-white p-5">
+          <h2 className="text-base font-semibold text-[#0E1726]">2. Content details</h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-[#526075]">QR code name</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
+              />
+            </div>
+
+            {fields.map((field) => {
+              const val = String(payload[field.key] ?? "");
+              return (
+                <div key={field.key} className={field.type === "textarea" ? "sm:col-span-2" : ""}>
+                  <label className="mb-1 block text-xs font-medium text-[#526075]">
+                    {field.label}
                   </label>
-                ) : (
-                  <>
-                    <label className="mb-1 block text-xs font-medium text-zinc-600">{f.label}</label>
-                    {f.type === "textarea" ? (
-                      <textarea
-                        rows={3}
-                        placeholder={f.placeholder}
-                        value={String(payload[f.key] ?? "")}
-                        onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.value }))}
-                        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
-                      />
-                    ) : f.type === "select" ? (
-                      <select
-                        value={String(payload[f.key] ?? f.options?.[0] ?? "")}
-                        onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.value }))}
-                        className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs"
-                      >
-                        {f.options?.map((o) => (
-                          <option key={o} value={o}>
-                            {o}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type={f.type}
-                        placeholder={f.placeholder}
-                        value={String(payload[f.key] ?? "")}
-                        onChange={(e) => setPayload((p) => ({ ...p, [f.key]: e.target.value }))}
-                        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
-                      />
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">
-              Passcode Protection (optional, 4+ chars)
-            </label>
-            <input
-              type="password"
-              placeholder="Leave blank for public access"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
-            />
-          </div>
-        </div>
+                  {field.type === "textarea" ? (
+                    <textarea
+                      rows={2}
+                      placeholder={field.placeholder}
+                      value={val}
+                      onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.value }))}
+                      className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
+                    />
+                  ) : field.type === "select" && field.options ? (
+                    <select
+                      value={val || field.options[0]}
+                      onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.value }))}
+                      className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
+                    >
+                      {field.options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type={field.type === "number" ? "number" : "text"}
+                      placeholder={field.placeholder}
+                      value={val}
+                      onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.value }))}
+                      className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
+                    />
+                  )}
+                </div>
+              );
+            })}
 
-        {/* Visual Designer Controls */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Body Pattern</label>
-            <select
-              value={bodyShape}
-              onChange={(e) => setBodyShape(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-xs"
-            >
-              <option value="square">Square</option>
-              <option value="rounded">Rounded</option>
-              <option value="dots">Dots</option>
-              <option value="diamond">Diamond</option>
-              <option value="star">Star</option>
-              <option value="vertical-bars">Vertical Bars</option>
-              <option value="extra-rounded">Extra Rounded</option>
-            </select>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-[#526075]">
+                Passcode lock (optional)
+              </label>
+              <input
+                type="password"
+                placeholder="Leave blank for public access"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
+              />
+            </div>
           </div>
+        </section>
+
+        {/* Visual Design & Branding */}
+        <section className="space-y-4 rounded-2xl border border-[#E2E7EE] bg-white p-5">
+          <h2 className="text-base font-semibold text-[#0E1726]">3. Design & branding</h2>
+
+          {/* Color Presets + Custom Pickers */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Eye Frame</label>
-            <select
-              value={eyeFrameShape}
-              onChange={(e) => setEyeFrameShape(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-xs"
-            >
-              <option value="square">Square</option>
-              <option value="rounded">Rounded</option>
-              <option value="circle">Circle</option>
-              <option value="leaf">Leaf</option>
-              <option value="diamond">Diamond</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Outer Shape (21)</label>
-            <select
-              value={outerShape}
-              onChange={(e) => setOuterShape(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-xs capitalize"
-            >
-              {OUTER_SHAPES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-medium text-[#526075]">Color presets</span>
+              <span className="font-mono text-[11px] text-[#526075]">
+                Contrast {contrastRatio.toFixed(1)}:1
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setFgColor(preset.fg);
+                    setBgColor(preset.bg);
+                    setFgGradEnd("");
+                  }}
+                  className="flex items-center gap-1.5 rounded-full border border-[#E2E7EE] bg-white px-2.5 py-1 text-xs font-medium text-[#0E1726] hover:border-slate-300"
+                >
+                  <span
+                    className="h-3 w-3 rounded-full border border-black/10"
+                    style={{ backgroundColor: preset.fg }}
+                  />
+                  {preset.name}
+                </button>
               ))}
-            </select>
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Sticker / Frame</label>
-            <select
-              value={frameStyle}
-              onChange={(e) => setFrameStyle(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-xs"
-            >
-              <option value="none">None</option>
-              <option value="scan-me-bottom">Bottom Banner</option>
-              <option value="scan-me-top">Top Banner</option>
-              <option value="pill">Pill CTA</option>
-              <option value="ribbon">Ribbon</option>
-              <option value="3d-card">3D Card</option>
-            </select>
-          </div>
-        </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">CTA Text</label>
-            <input
-              value={frameText}
-              onChange={(e) => setFrameText(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-2 py-1.5 text-xs"
-            />
+          <div className="grid grid-cols-3 gap-3">
+            <label className="block text-xs font-medium text-[#526075]">
+              Foreground
+              <input
+                type="color"
+                value={fgColor}
+                onChange={(e) => setFgColor(e.target.value)}
+                className="mt-1 h-9 w-full cursor-pointer rounded-lg border border-[#E2E7EE]"
+              />
+            </label>
+            <label className="block text-xs font-medium text-[#526075]">
+              Gradient end
+              <input
+                type="color"
+                value={fgGradEnd || fgColor}
+                onChange={(e) => setFgGradEnd(e.target.value)}
+                className="mt-1 h-9 w-full cursor-pointer rounded-lg border border-[#E2E7EE]"
+              />
+            </label>
+            <label className="block text-xs font-medium text-[#526075]">
+              Background
+              <input
+                type="color"
+                value={bgColor}
+                onChange={(e) => setBgColor(e.target.value)}
+                className="mt-1 h-9 w-full cursor-pointer rounded-lg border border-[#E2E7EE]"
+              />
+            </label>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Primary Color</label>
-            <input
-              type="color"
-              value={fgColor}
-              onChange={(e) => setFgColor(e.target.value)}
-              className="h-8 w-full rounded border border-zinc-300 p-0.5"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Gradient End</label>
-            <input
-              placeholder="#2563EB"
-              value={fgGradEnd}
-              onChange={(e) => setFgGradEnd(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-2 py-1.5 text-xs"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Background</label>
-            <input
-              type="color"
-              value={bgColor}
-              onChange={(e) => setBgColor(e.target.value)}
-              className="h-8 w-full rounded border border-zinc-300 p-0.5"
-            />
-          </div>
-        </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+          {/* Body Pattern Chips */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Center Logo URL (optional)</label>
-            <input
-              placeholder="https://..."
-              value={logoUrl}
-              onChange={(e) => setLogoUrl(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-xs"
-            />
+            <span className="mb-1.5 block text-xs font-medium text-[#526075]">Dot pattern</span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {BODY_SHAPES.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setBodyShape(b.id)}
+                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium ${
+                    bodyShape === b.id
+                      ? "border-[#0D6E6E] bg-[#0D6E6E]/10 text-[#0D6E6E]"
+                      : "border-[#E2E7EE] bg-white text-[#526075] hover:bg-slate-50"
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-600">Decorate Picture URL (optional)</label>
-            <input
-              placeholder="https://..."
-              value={bgImageUrl}
-              onChange={(e) => setBgImageUrl(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-xs"
-            />
+
+          {/* Eye Frame & Eye Ball */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-[#526075]">Corner eye frame</span>
+              <div className="flex flex-wrap gap-1.5">
+                {EYE_FRAMES.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    onClick={() => setEyeFrameShape(e.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                      eyeFrameShape === e.id
+                        ? "border-[#0D6E6E] bg-[#0D6E6E]/10 text-[#0D6E6E]"
+                        : "border-[#E2E7EE] bg-white text-[#526075]"
+                    }`}
+                  >
+                    {e.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-[#526075]">Corner eye center</span>
+              <div className="flex flex-wrap gap-1.5">
+                {EYE_FRAMES.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    onClick={() => setEyeBallShape(e.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                      eyeBallShape === e.id
+                        ? "border-[#0D6E6E] bg-[#0D6E6E]/10 text-[#0D6E6E]"
+                        : "border-[#E2E7EE] bg-white text-[#526075]"
+                    }`}
+                  >
+                    {e.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap gap-3 pt-2">
-          <button
-            onClick={renderPreview}
-            disabled={loading}
-            className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-          >
-            {loading ? "Rendering..." : "Update Preview"}
-          </button>
-          <button
-            onClick={saveToWorkspace}
-            disabled={saving}
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save to Dashboard"}
-          </button>
-        </div>
+          {/* Outer Shape & Sticker Frame */}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#526075]">Outer shape</label>
+              <select
+                value={outerShape}
+                onChange={(e) => setOuterShape(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-2 text-xs"
+              >
+                {OUTER_SHAPES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#526075]">Sticker frame</label>
+              <select
+                value={frameStyle}
+                onChange={(e) => setFrameStyle(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-2 text-xs"
+              >
+                {FRAME_STYLES.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#526075]">Frame label</label>
+              <input
+                value={frameText}
+                onChange={(e) => setFrameText(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-2 text-xs"
+              />
+            </div>
+          </div>
 
-        {statusMsg && (
-          <p className="rounded-lg bg-zinc-100 px-3 py-2 text-xs text-zinc-800">{statusMsg}</p>
-        )}
+          {/* Logo Upload (Cloudflare R2) + Decorate Picture */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#526075]">
+                Center logo (URL or upload)
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  placeholder="https://assets.nzamuwe.com/..."
+                  value={logoUrl}
+                  onChange={(e) => setLogoUrl(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-[#E2E7EE] px-2.5 py-1.5 text-xs"
+                />
+                <label className="cursor-pointer rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] px-2.5 py-1.5 text-xs font-medium text-[#0E1726] hover:bg-slate-200/70">
+                  {uploadingLogo ? "..." : "Upload"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleLogoUpload(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#526075]">
+                Decorate picture URL
+              </label>
+              <input
+                placeholder="https://assets.nzamuwe.com/..."
+                value={bgImageUrl}
+                onChange={(e) => setBgImageUrl(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E7EE] px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+        </section>
       </div>
 
-      <div className="flex flex-col items-center justify-between rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm lg:col-span-5">
-        <div className="flex flex-1 items-center justify-center py-4">
+      {/* Right Sticky Preview Stage */}
+      <aside className="rounded-2xl border border-[#E2E7EE] bg-white p-5 lg:sticky lg:top-20 lg:col-span-5">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-semibold text-[#0E1726]">Live preview</span>
+          <span className="text-xs text-[#526075]">
+            {loading ? "Updating..." : "Auto-synced"}
+          </span>
+        </div>
+
+        <div className="studio-stage mt-4 flex min-h-[320px] items-center justify-center rounded-xl border border-[#E2E7EE] p-6">
           {svgMarkup ? (
-            <div className="w-72 max-w-full [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: svgMarkup }} />
+            <div
+              className="w-64 max-w-full rounded-xl bg-white p-3 shadow-sm [&>svg]:h-auto [&>svg]:w-full"
+              dangerouslySetInnerHTML={{ __html: svgMarkup }}
+            />
           ) : (
-            <p className="text-sm text-zinc-500">Rendering preview...</p>
+            <div className="h-56 w-56 animate-pulse rounded-xl bg-slate-200" />
           )}
         </div>
 
-        <div className="w-full space-y-3 border-t border-zinc-100 pt-4">
-          <div className="flex items-center justify-between text-xs text-zinc-600">
-            <span>PNG Resolution</span>
+        {lowContrast && (
+          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Low color contrast ({contrastRatio.toFixed(1)}:1). Darker foreground ink on a lighter background scans more reliably.
+          </p>
+        )}
+
+        <div className="mt-4 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={saveToWorkspace}
+            disabled={saving}
+            className="w-full rounded-lg bg-[#0D6E6E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0A5757] disabled:opacity-50"
+          >
+            {saving ? "Saving..." : "Save QR code"}
+          </button>
+
+          {statusMsg && (
+            <p
+              className={`rounded-lg px-3 py-2 text-xs ${
+                statusMsg.type === "ok"
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border border-red-200 bg-red-50 text-red-700"
+              }`}
+            >
+              {statusMsg.text}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-5 space-y-3 border-t border-[#E2E7EE] pt-4">
+          <div className="flex items-center justify-between text-xs text-[#526075]">
+            <span>Export resolution</span>
             <select
               value={pngResolution}
               onChange={(e) => setPngResolution(Number(e.target.value))}
-              className="rounded border border-zinc-300 px-2 py-1 text-xs"
+              className="rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-1 font-mono text-xs text-[#0E1726]"
             >
-              <option value={512}>512 x 512</option>
-              <option value={1024}>1024 x 1024</option>
-              <option value={2048}>2048 x 2048</option>
-              <option value={4096}>4096 x 4096 (Print)</option>
+              <option value={512}>512 × 512</option>
+              <option value={1024}>1024 × 1024</option>
+              <option value={2048}>2048 × 2048</option>
+              <option value={4096}>4096 × 4096 (Print)</option>
             </select>
           </div>
+
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={downloadHighResPng} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
+            <button
+              type="button"
+              onClick={downloadHighResPng}
+              className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-xs font-semibold text-[#0E1726] hover:bg-[#F7F8FA]"
+            >
               Download PNG
             </button>
-            <button onClick={() => downloadVector("svg")} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
+            <button
+              type="button"
+              onClick={() => downloadVector("svg")}
+              className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-xs font-semibold text-[#0E1726] hover:bg-[#F7F8FA]"
+            >
               Download SVG
             </button>
-            <button onClick={() => downloadVector("pdf")} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
+            <button
+              type="button"
+              onClick={() => downloadVector("pdf")}
+              className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-xs font-semibold text-[#0E1726] hover:bg-[#F7F8FA]"
+            >
               Download PDF
             </button>
-            <button onClick={() => downloadVector("eps")} className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium hover:bg-zinc-50">
+            <button
+              type="button"
+              onClick={() => downloadVector("eps")}
+              className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-xs font-semibold text-[#0E1726] hover:bg-[#F7F8FA]"
+            >
               Download EPS
             </button>
           </div>
         </div>
-      </div>
+      </aside>
     </div>
   );
 }
