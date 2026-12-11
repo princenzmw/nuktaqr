@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 interface FolderRow {
@@ -126,12 +127,12 @@ export default function DashboardPage() {
         </div>
 
         <nav className="space-y-1 text-sm">
-          <a
+          <Link
             href="/"
             className="block rounded-lg bg-zinc-900 px-3 py-2 text-center font-medium text-white hover:bg-zinc-800"
           >
             + Create QR Code
-          </a>
+          </Link>
           <button
             onClick={() => {
               setSelectedFolder(null);

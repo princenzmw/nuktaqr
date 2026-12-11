@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -95,13 +97,15 @@ export default function AnalyticsPage() {
     <main className="mx-auto max-w-6xl space-y-6 px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <a href="/dashboard" className="text-xs text-zinc-600 underline">
+          <Link href="/dashboard" className="text-xs text-zinc-600 underline">
             ← Back to Dashboard
-          </a>
+          </Link>
           <h1 className="mt-2 text-2xl font-bold">Real-Time Scan Analytics & Pixels</h1>
         </div>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a
           href="/api/v1/analytics/overview?format=csv"
+          download="nuktaqr-analytics.csv"
           className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
         >
           Export CSV Report

@@ -22,7 +22,7 @@ export function QrStudioPreview() {
   const [passcode, setPasscode] = useState("");
   const [bodyShape, setBodyShape] = useState("rounded");
   const [eyeFrameShape, setEyeFrameShape] = useState("rounded");
-  const [eyeBallShape, setEyeBallShape] = useState("circle");
+  const [eyeBallShape] = useState("circle");
   const [outerShape, setOuterShape] = useState("none");
   const [frameStyle, setFrameStyle] = useState("scan-me-bottom");
   const [frameText, setFrameText] = useState("SCAN ME");
