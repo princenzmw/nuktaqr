@@ -2,9 +2,10 @@ export interface Env {
   APP_ORIGIN: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
+  EDGE_CACHE_TTL_SECONDS?: string;
 }
 
-interface CachedRoute {
+export interface CachedRoute {
   id: string;
   solutionType: string;
   hasHostedPage: boolean;
@@ -15,7 +16,7 @@ interface CachedRoute {
   androidUrl?: string;
 }
 
-function detectDevice(ua: string): { deviceType: string; os: string; browser: string } {
+export function detectDevice(ua: string): { deviceType: string; os: string; browser: string } {
   const lower = ua.toLowerCase();
   const deviceType = /ipad|tablet/.test(lower)
     ? "tablet"
@@ -43,17 +44,76 @@ function detectDevice(ua: string): { deviceType: string; os: string; browser: st
   return { deviceType, os, browser };
 }
 
-export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    const slug = url.pathname.replace(/^\/+/, "").split("/")[0];
+async function getCachedRoute(
+  cacheKey: string,
+  env: Env,
+  fetchFn: typeof fetch = fetch
+): Promise<CachedRoute | null> {
+  if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) return null;
+  try {
+    const base = env.UPSTASH_REDIS_REST_URL.replace(/\/+$/, "");
+    const res = await fetchFn(`${base}/get/${encodeURIComponent(cacheKey)}`, {
+      headers: { Authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { result?: string | null };
+    if (!data.result) return null;
+    return JSON.parse(data.result) as CachedRoute;
+  } catch {
+    return null;
+  }
+}
 
-    if (!slug || slug === "health") {
-      return Response.json({ service: "nuktaqr-edge-redirect", status: "ok" });
-    }
+async function setCachedRoute(
+  cacheKey: string,
+  route: CachedRoute,
+  env: Env,
+  fetchFn: typeof fetch = fetch
+): Promise<void> {
+  if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) return;
+  const ttl = Number(env.EDGE_CACHE_TTL_SECONDS || "60");
+  try {
+    const base = env.UPSTASH_REDIS_REST_URL.replace(/\/+$/, "");
+    await fetchFn(`${base}/setex/${encodeURIComponent(cacheKey)}/${ttl}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(route),
+    });
+  } catch {
+    // Non-fatal cache write failure
+  }
+}
 
-    const origin = env.APP_ORIGIN.replace(/\/+$/, "");
-    const resolveRes = await fetch(`${origin}/api/v1/resolve/${encodeURIComponent(slug)}`, {
+export async function handleEdgeRequest(
+  request: Request,
+  env: Env,
+  ctx: { waitUntil: (promise: Promise<unknown>) => void },
+  fetchFn: typeof fetch = fetch
+): Promise<Response> {
+  const url = new URL(request.url);
+  const slug = url.pathname.replace(/^\/+/, "").split("/")[0];
+
+  if (!slug || slug === "health") {
+    return Response.json({
+      service: "nuktaqr-edge-redirect",
+      status: "ok",
+      cache: env.UPSTASH_REDIS_REST_URL ? "upstash-enabled" : "origin-only",
+      host: url.host,
+    });
+  }
+
+  const origin = env.APP_ORIGIN.replace(/\/+$/, "");
+  const cacheKey = `nuktaqr:route:${url.host}:${slug}`;
+
+  let route = await getCachedRoute(cacheKey, env, fetchFn);
+  let cacheStatus = "HIT";
+
+  if (!route) {
+    cacheStatus = "MISS";
+    const resolveRes = await fetchFn(`${origin}/api/v1/resolve/${encodeURIComponent(slug)}`, {
       headers: { "x-nuktaqr-host": url.host },
     });
 
@@ -61,44 +121,60 @@ export default {
       return new Response("QR code not found or expired.", { status: resolveRes.status });
     }
 
-    const route = (await resolveRes.json()) as CachedRoute;
-    const ua = request.headers.get("user-agent") ?? "";
-    const device = detectDevice(ua);
-    const cf = (request as Request & { cf?: Record<string, unknown> }).cf ?? {};
+    route = (await resolveRes.json()) as CachedRoute;
+    ctx.waitUntil(setCachedRoute(cacheKey, route, env, fetchFn));
+  }
 
-    // Fire-and-forget scan analytics logging so redirects stay sub-25ms
-    ctx.waitUntil(
-      fetch(`${origin}/api/v1/analytics/ingest`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          qrCodeId: route.id,
-          ip: request.headers.get("cf-connecting-ip") ?? "127.0.0.1",
-          country: cf.country ?? null,
-          region: cf.region ?? null,
-          city: cf.city ?? null,
-          referrer: request.headers.get("referer") ?? null,
-          ...device,
-        }),
-      }).catch(() => undefined)
-    );
+  const ua = request.headers.get("user-agent") ?? "";
+  const device = detectDevice(ua);
+  const cf = (request as Request & { cf?: Record<string, unknown> }).cf ?? {};
 
-    if (route.passcodeProtected || route.hasHostedPage || !route.targetUrl) {
-      return Response.redirect(`${origin}/p/${encodeURIComponent(slug)}`, 302);
-    }
+  // Non-blocking scan analytics ingestion
+  ctx.waitUntil(
+    fetchFn(`${origin}/api/v1/analytics/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        qrCodeId: route.id,
+        ip: request.headers.get("cf-connecting-ip") ?? "127.0.0.1",
+        country: cf.country ?? null,
+        region: cf.region ?? null,
+        city: cf.city ?? null,
+        referrer: request.headers.get("referer") ?? null,
+        ...device,
+      }),
+    }).catch(() => undefined)
+  );
 
-    // Smart App Download OS routing
-    if (route.solutionType === "app-download") {
-      if (device.os === "iOS" && route.iosUrl) return Response.redirect(route.iosUrl, 302);
-      if (device.os === "Android" && route.androidUrl) return Response.redirect(route.androidUrl, 302);
-    }
-
+  let redirectTarget: string;
+  if (route.passcodeProtected || route.hasHostedPage || !route.targetUrl) {
+    redirectTarget = `${origin}/p/${encodeURIComponent(slug)}`;
+  } else if (route.solutionType === "app-download" && device.os === "iOS" && route.iosUrl) {
+    redirectTarget = route.iosUrl;
+  } else if (route.solutionType === "app-download" && device.os === "Android" && route.androidUrl) {
+    redirectTarget = route.androidUrl;
+  } else {
     const destination = new URL(route.targetUrl);
     if (route.utmQuery) {
       for (const [k, v] of new URLSearchParams(route.utmQuery).entries()) {
         destination.searchParams.set(k, v);
       }
     }
-    return Response.redirect(destination.toString(), 302);
+    redirectTarget = destination.toString();
+  }
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: redirectTarget,
+      "X-NuktaQR-Cache": cacheStatus,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return handleEdgeRequest(request, env, ctx);
   },
 };

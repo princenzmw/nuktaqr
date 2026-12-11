@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
-import {
-  createGoogleWalletSaveUrl,
-  buildAppleWalletPassManifest,
-} from "@nuktaqr/wallet";
+import { buildGoogleWalletSaveUrl, buildAppleWalletDeferredPass } from "@/lib/wallet";
 import { z } from "zod";
 
 const schema = z.object({
@@ -13,6 +10,7 @@ const schema = z.object({
   company: z.string().optional(),
   qrUrl: z.string().url(),
   accentHex: z.string().optional(),
+  passType: z.enum(["business-card", "event-ticket"]).optional(),
 });
 
 export async function POST(req: Request) {
@@ -22,10 +20,10 @@ export async function POST(req: Request) {
   }
 
   if (parsed.data.provider === "google") {
-    const result = await createGoogleWalletSaveUrl(parsed.data);
+    const result = buildGoogleWalletSaveUrl(parsed.data);
     return NextResponse.json(result);
   }
 
-  const result = buildAppleWalletPassManifest(parsed.data);
+  const result = buildAppleWalletDeferredPass(parsed.data);
   return NextResponse.json(result);
 }
