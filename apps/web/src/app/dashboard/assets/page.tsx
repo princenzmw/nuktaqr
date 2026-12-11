@@ -13,17 +13,23 @@ interface AssetRow {
 
 export default function AssetsPage() {
   const router = useRouter();
+  const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<AssetRow[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   async function loadAssets() {
-    const res = await fetch("/api/v1/assets");
-    if (res.status === 401) {
-      router.push("/login");
-      return;
+    try {
+      const res = await fetch("/api/v1/assets");
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
+      if (res.ok) setItems((await res.json()).data ?? []);
+    } finally {
+      setLoading(false);
     }
-    if (res.ok) setItems((await res.json()).data);
   }
 
   useEffect(() => {
@@ -35,69 +41,144 @@ export default function AssetsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
-    setMsg(null);
+    setFeedback(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
       const res = await fetch("/api/v1/assets", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) {
-        setMsg(`Upload failed: ${data.error}`);
+        setFeedback({ type: "err", text: `Upload failed: ${data.error ?? "Unknown error"}` });
         return;
       }
-      setMsg(`Uploaded ${data.data.fileName}`);
+      setFeedback({ type: "ok", text: `Uploaded ${data.data.fileName}` });
       await loadAssets();
+    } catch {
+      setFeedback({ type: "err", text: "Network error during upload." });
     } finally {
       setUploading(false);
+      e.target.value = "";
     }
   }
 
   async function deleteAsset(id: string) {
-    await fetch(`/api/v1/assets/${id}`, { method: "DELETE" });
-    await loadAssets();
+    setFeedback(null);
+    const res = await fetch(`/api/v1/assets/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      setFeedback({ type: "err", text: "Could not delete asset." });
+      return;
+    }
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  async function copyUrl(asset: AssetRow) {
+    try {
+      await navigator.clipboard.writeText(asset.publicUrl);
+      setCopiedId(asset.id);
+      setTimeout(() => setCopiedId((prev) => (prev === asset.id ? null : prev)), 1800);
+    } catch {
+      setFeedback({ type: "err", text: "Clipboard copy failed. Open the URL directly instead." });
+    }
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 px-6 py-10">
-      <div>
-        <a href="/dashboard" className="text-xs text-zinc-600 underline">
-          ← Back to Dashboard
-        </a>
-        <h1 className="mt-2 text-2xl font-bold">File & Asset Manager (RustFS / Cloudflare R2)</h1>
-        <p className="mt-1 text-xs text-zinc-500">
-          Upload brand logos, PDFs, and brochure backgrounds (up to 15 MB) to use in QR Studio.
-        </p>
-      </div>
-
-      <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-        <label className="inline-block cursor-pointer rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
-          {uploading ? "Uploading..." : "Upload File"}
+    <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0E1726]">Asset Manager</h1>
+          <p className="mt-1 text-sm text-[#526075]">
+            Upload logos, PDFs, and background images (up to 15 MB) hosted on your CDN for QR Studio.
+          </p>
+        </div>
+        <label className="inline-flex cursor-pointer items-center rounded-lg bg-[#0D6E6E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0A5757]">
+          {uploading ? "Uploading..." : "Upload file"}
           <input type="file" className="hidden" onChange={handleUpload} disabled={uploading} />
         </label>
-        {msg && <p className="mt-3 text-xs text-zinc-700">{msg}</p>}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        {items.map((a) => (
-          <div key={a.id} className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{a.fileName}</p>
-              <p className="truncate text-xs text-zinc-500">
-                {a.mimeType} · {(a.sizeBytes / 1024).toFixed(1)} KB
-              </p>
-              <a href={a.publicUrl} target="_blank" className="text-xs text-blue-600 underline">
-                Open URL
-              </a>
-            </div>
-            <button
-              onClick={() => deleteAsset(a.id)}
-              className="rounded-lg border border-red-200 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50"
-            >
-              Delete
-            </button>
-          </div>
-        ))}
-      </div>
+      {feedback && (
+        <p
+          className={`rounded-xl border px-4 py-3 text-xs ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-700"
+          }`}
+        >
+          {feedback.text}
+        </p>
+      )}
+
+      {loading ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[1, 2].map((n) => (
+            <div key={n} className="h-24 animate-pulse rounded-2xl border border-[#E2E7EE] bg-white" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#E2E7EE] bg-white p-10 text-center">
+          <p className="text-sm font-semibold text-[#0E1726]">No assets uploaded yet</p>
+          <p className="mt-1 text-xs text-[#526075]">
+            Upload a PNG/SVG logo or PDF brochure to reuse its public URL across your QR codes.
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {items.map((a) => {
+            const isImg = a.mimeType.startsWith("image/");
+            return (
+              <div
+                key={a.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[#E2E7EE] bg-white p-4 shadow-sm"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  {isImg ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={a.publicUrl}
+                      alt={a.fileName}
+                      className="h-12 w-12 shrink-0 rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] font-mono text-[10px] font-semibold uppercase text-[#526075]">
+                      FILE
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#0E1726]">{a.fileName}</p>
+                    <p className="truncate text-xs text-[#526075]">
+                      {a.mimeType} · {(a.sizeBytes / 1024).toFixed(1)} KB
+                    </p>
+                    <div className="mt-1 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => copyUrl(a)}
+                        className="text-xs font-medium text-[#0D6E6E] hover:underline"
+                      >
+                        {copiedId === a.id ? "Copied URL" : "Copy URL"}
+                      </button>
+                      <a
+                        href={a.publicUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-[#526075] hover:text-[#0E1726] hover:underline"
+                      >
+                        Open
+                      </a>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteAsset(a.id)}
+                  className="shrink-0 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                >
+                  Delete
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </main>
   );
 }
