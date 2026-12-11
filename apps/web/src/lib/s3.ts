@@ -85,6 +85,62 @@ export function signS3Request(params: {
   };
 }
 
+export function createPresignedPutUrl(params: {
+  key: string;
+  expiresSeconds?: number;
+  config?: S3Config;
+  now?: Date;
+}): { uploadUrl: string; storageKey: string; publicUrl: string } {
+  const config = params.config ?? getS3Config();
+  const cleanKey = params.key.replace(/^\/+/, "");
+  const url = new URL(`${config.endpoint}/${config.bucket}/${cleanKey}`);
+  const now = params.now ?? new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+  const expires = String(params.expiresSeconds ?? 300);
+
+  const queryParams = new URLSearchParams({
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${config.accessKeyId}/${credentialScope}`,
+    "X-Amz-Date": amzDate,
+    "X-Amz-Expires": expires,
+    "X-Amz-SignedHeaders": "host",
+  });
+  queryParams.sort();
+
+  const canonicalRequest = [
+    "PUT",
+    url.pathname,
+    queryParams.toString(),
+    `host:${url.host}\n`,
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\n");
+
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join("\n");
+
+  const kDate = hmac(`AWS4${config.secretAccessKey}`, dateStamp);
+  const kRegion = hmac(kDate, config.region);
+  const kService = hmac(kRegion, "s3");
+  const kSigning = hmac(kService, "aws4_request");
+  const signature = hmac(kSigning, stringToSign).toString("hex");
+
+  queryParams.set("X-Amz-Signature", signature);
+  url.search = queryParams.toString();
+
+  return {
+    uploadUrl: url.toString(),
+    storageKey: cleanKey,
+    publicUrl: `${config.publicBaseUrl}/${cleanKey}`,
+  };
+}
+
 export async function ensureBucketExists(config = getS3Config()): Promise<void> {
   const url = new URL(`${config.endpoint}/${config.bucket}`);
   const empty = Buffer.alloc(0);

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { and, desc, eq, ilike, isNotNull, isNull } from "drizzle-orm";
 import { db, qrCodes } from "@nuktaqr/db";
 import { getCurrentSession, hashPassword } from "@/lib/auth";
+import { validateSafeDestinationUrl } from "@/lib/url-safety";
 import { z } from "zod";
 import crypto from "node:crypto";
 
@@ -65,6 +66,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
+  let safeTargetUrl: string | null = null;
+  if (parsed.data.targetUrl) {
+    const check = validateSafeDestinationUrl(parsed.data.targetUrl);
+    if (!check.ok) {
+      return NextResponse.json({ error: check.reason }, { status: 400 });
+    }
+    safeTargetUrl = check.url;
+  }
+
   const slug =
     parsed.data.slug ?? crypto.randomBytes(4).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "x");
 
@@ -77,7 +87,7 @@ export async function POST(req: Request) {
       slug,
       mode: parsed.data.mode,
       solutionType: parsed.data.solutionType as typeof qrCodes.$inferInsert.solutionType,
-      targetUrl: parsed.data.targetUrl || null,
+      targetUrl: safeTargetUrl,
       payload: parsed.data.payload,
       designConfig: parsed.data.designConfig,
       passcodeHash: parsed.data.passcode ? hashPassword(parsed.data.passcode) : null,

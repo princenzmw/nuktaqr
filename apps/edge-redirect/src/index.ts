@@ -3,6 +3,7 @@ export interface Env {
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
   EDGE_CACHE_TTL_SECONDS?: string;
+  EDGE_INGEST_SECRET?: string;
 }
 
 export interface CachedRoute {
@@ -118,7 +119,7 @@ export async function handleEdgeRequest(
     });
 
     if (!resolveRes.ok) {
-      return new Response("QR code not found or expired.", { status: resolveRes.status });
+      return Response.redirect(`${origin}/p/${encodeURIComponent(slug)}?status=unavailable`, 302);
     }
 
     route = (await resolveRes.json()) as CachedRoute;
@@ -129,11 +130,16 @@ export async function handleEdgeRequest(
   const device = detectDevice(ua);
   const cf = (request as Request & { cf?: Record<string, unknown> }).cf ?? {};
 
+  const ingestHeaders: Record<string, string> = { "Content-Type": "application/json" };
+  if (env.EDGE_INGEST_SECRET) {
+    ingestHeaders["x-nuktaqr-edge-secret"] = env.EDGE_INGEST_SECRET;
+  }
+
   // Non-blocking scan analytics ingestion
   ctx.waitUntil(
     fetchFn(`${origin}/api/v1/analytics/ingest`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: ingestHeaders,
       body: JSON.stringify({
         qrCodeId: route.id,
         ip: request.headers.get("cf-connecting-ip") ?? "127.0.0.1",

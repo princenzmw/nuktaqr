@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db, qrCodes } from "@nuktaqr/db";
 import { verifyPassword, signToken } from "@/lib/auth";
+import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { z } from "zod";
 
 export async function POST(
@@ -10,6 +11,15 @@ export async function POST(
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
+  const ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "local";
+  const rl = await checkRateLimit(`unlock:${ip}:${slug}`, 10, 300);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many passcode attempts. Try again in a few minutes." },
+      { status: 429, headers: rateLimitHeaders(rl) }
+    );
+  }
+
   const parsed = z.object({ passcode: z.string().min(1) }).safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "Passcode required" }, { status: 400 });
 
@@ -19,7 +29,10 @@ export async function POST(
   }
 
   if (!verifyPassword(parsed.data.passcode, record.passcodeHash)) {
-    return NextResponse.json({ error: "Incorrect passcode" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Incorrect passcode" },
+      { status: 401, headers: rateLimitHeaders(rl) }
+    );
   }
 
   const unlockToken = signToken({
@@ -37,5 +50,5 @@ export async function POST(
     maxAge: 3600,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: rateLimitHeaders(rl) });
 }

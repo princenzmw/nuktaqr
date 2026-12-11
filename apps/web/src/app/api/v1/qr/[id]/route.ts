@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db, qrCodes } from "@nuktaqr/db";
 import { getCurrentSession, hashPassword } from "@/lib/auth";
+import { validateSafeDestinationUrl } from "@/lib/url-safety";
+import { purgeEdgeRouteCache } from "@/lib/edge-cache";
 import { z } from "zod";
 
 const patchQrSchema = z.object({
@@ -50,7 +52,17 @@ export async function PATCH(
   const updateData: Record<string, unknown> = { updatedAt: new Date() };
   if (parsed.data.name !== undefined) updateData.name = parsed.data.name.trim();
   if (parsed.data.folderId !== undefined) updateData.folderId = parsed.data.folderId;
-  if (parsed.data.targetUrl !== undefined) updateData.targetUrl = parsed.data.targetUrl || null;
+  if (parsed.data.targetUrl !== undefined) {
+    if (parsed.data.targetUrl) {
+      const check = validateSafeDestinationUrl(parsed.data.targetUrl);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.reason }, { status: 400 });
+      }
+      updateData.targetUrl = check.url;
+    } else {
+      updateData.targetUrl = null;
+    }
+  }
   if (parsed.data.payload !== undefined) updateData.payload = parsed.data.payload;
   if (parsed.data.designConfig !== undefined) updateData.designConfig = parsed.data.designConfig;
   if (parsed.data.isActive !== undefined) updateData.isActive = parsed.data.isActive;
@@ -67,6 +79,7 @@ export async function PATCH(
     .returning();
 
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  await purgeEdgeRouteCache(updated.slug);
   return NextResponse.json({ data: updated });
 }
 
@@ -81,16 +94,20 @@ export async function DELETE(
   const permanent = new URL(req.url).searchParams.get("permanent") === "true";
 
   if (permanent) {
-    await db
+    const [deleted] = await db
       .delete(qrCodes)
-      .where(and(eq(qrCodes.id, id), eq(qrCodes.workspaceId, session.workspace.workspaceId)));
+      .where(and(eq(qrCodes.id, id), eq(qrCodes.workspaceId, session.workspace.workspaceId)))
+      .returning({ slug: qrCodes.slug });
+    if (deleted) await purgeEdgeRouteCache(deleted.slug);
     return NextResponse.json({ ok: true, deleted: "permanent" });
   }
 
-  await db
+  const [trashed] = await db
     .update(qrCodes)
     .set({ deletedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(qrCodes.id, id), eq(qrCodes.workspaceId, session.workspace.workspaceId)));
+    .where(and(eq(qrCodes.id, id), eq(qrCodes.workspaceId, session.workspace.workspaceId)))
+    .returning({ slug: qrCodes.slug });
 
+  if (trashed) await purgeEdgeRouteCache(trashed.slug);
   return NextResponse.json({ ok: true, deleted: "trash" });
 }

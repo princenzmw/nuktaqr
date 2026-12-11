@@ -43,15 +43,54 @@ export default function AssetsPage() {
     setUploading(true);
     setFeedback(null);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/v1/assets", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: "err", text: `Upload failed: ${data.error ?? "Unknown error"}` });
-        return;
+      let uploaded = false;
+      const mimeType = file.type || "application/octet-stream";
+
+      // Try direct-to-R2 presigned PUT first (bypasses Vercel's 4.5 MB serverless body limit)
+      const presignRes = await fetch("/api/v1/assets/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName: file.name, mimeType, sizeBytes: file.size }),
+      });
+
+      if (presignRes.ok) {
+        const { data: signed } = await presignRes.json();
+        const putRes = await fetch(signed.uploadUrl, {
+          method: "PUT",
+          body: file,
+        }).catch(() => null);
+
+        if (putRes && putRes.ok) {
+          const regRes = await fetch("/api/v1/assets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fileName: file.name,
+              mimeType,
+              sizeBytes: file.size,
+              storageKey: signed.storageKey,
+              publicUrl: signed.publicUrl,
+            }),
+          });
+          if (regRes.ok) {
+            setFeedback({ type: "ok", text: `Uploaded ${file.name}` });
+            uploaded = true;
+          }
+        }
       }
-      setFeedback({ type: "ok", text: `Uploaded ${data.data.fileName}` });
+
+      if (!uploaded) {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/v1/assets", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          setFeedback({ type: "err", text: `Upload failed: ${data.error ?? "Unknown error"}` });
+          return;
+        }
+        setFeedback({ type: "ok", text: `Uploaded ${data.data.fileName}` });
+      }
+
       await loadAssets();
     } catch {
       setFeedback({ type: "err", text: "Network error during upload." });
