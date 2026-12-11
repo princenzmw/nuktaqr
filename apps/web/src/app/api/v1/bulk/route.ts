@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     csvText?: string;
   };
 
-  const solutionType = (body.solutionType || "url") as typeof qrCodes.$inferInsert.solutionType;
+  const solutionType = (body.solutionType || "url") as typeof bulkBatches.$inferInsert.solutionType;
   const records = parseCsv(body.csvText ?? "");
   if (records.length === 0) {
     return NextResponse.json({ error: "CSV must include a header row and at least 1 data row." }, { status: 400 });

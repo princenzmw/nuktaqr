@@ -102,7 +102,6 @@ export default function AnalyticsPage() {
           </Link>
           <h1 className="mt-2 text-2xl font-bold">Real-Time Scan Analytics & Pixels</h1>
         </div>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a
           href="/api/v1/analytics/overview?format=csv"
           download="nuktaqr-analytics.csv"

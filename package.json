@@ -28,5 +28,10 @@
     "turbo": "^2.3.3",
     "typescript": "^5.7.2",
     "@types/node": "^22.10.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "@cloudflare/workers-types": "5.20261208.1"
+    }
   }
 }
