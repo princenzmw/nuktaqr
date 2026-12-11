@@ -45,7 +45,6 @@ export async function sendEmail(
     return { sent: true, provider: "resend", id: data.id };
   }
 
-  // Local dev fallback when RESEND_API_KEY is unset ($0 local mode)
   return {
     sent: true,
     provider: "local-log",

@@ -177,4 +177,10 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     return handleEdgeRequest(request, env, ctx);
   },
+
+  // Prevents Supabase Free Tier 7-day inactivity auto-pause by pinging /api/v1/health every 3 days
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const origin = env.APP_ORIGIN.replace(/\/+$/, "");
+    ctx.waitUntil(fetch(`${origin}/api/v1/health`).catch(() => undefined));
+  },
 };

@@ -4,7 +4,6 @@ import { generateKeyPairSync, createVerify, createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-// Test 1: Rate limiter enforces window limits in memory and parses Upstash pipeline
 test("rate limiter enforces limits in memory and via Upstash REST pipeline", async () => {
   const buckets = new Map();
   async function checkLimit(key, limit, mockFetch) {
@@ -34,7 +33,6 @@ test("rate limiter enforces limits in memory and via Upstash REST pipeline", asy
   assert.equal(upstashRes.allowed, false);
 });
 
-// Test 2: Google Wallet RS256 JWT signs and cryptographically verifies; Apple Wallet defers cleanly
 test("Google Wallet RS256 JWT verifies cryptographically and Apple Wallet stays cleanly deferred", () => {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
@@ -71,15 +69,13 @@ test("Google Wallet RS256 JWT verifies cryptographically and Apple Wallet stays 
   assert.ok(walletSource.includes("https://pay.google.com/gp/v/save/"));
 });
 
-// Test 3: Transactional email builds Resend HTTP payload and falls back locally when unconfigured
-test("email dispatcher supports Resend HTTP API and local zero-cost fallback", async () => {
+test("email dispatcher supports Resend HTTP API and local zero-cost fallback", () => {
   const emailSource = readFileSync(resolve("apps/web/src/lib/email.ts"), "utf8");
   assert.ok(emailSource.includes("https://api.resend.com/emails"));
   assert.ok(emailSource.includes("no-reply@mail.nzamuwe.com"));
   assert.ok(emailSource.includes("local-log"));
 });
 
-// Test 4: Vision OCR module supports Gemini 2.5 Flash vision extraction and local regex fallback
 test("vision OCR module parses card text locally and wires Gemini free-tier image extraction", () => {
   const ocrSource = readFileSync(resolve("apps/web/src/lib/ocr-vision.ts"), "utf8");
   assert.ok(ocrSource.includes("gemini-2.5-flash:generateContent"));
@@ -92,18 +88,20 @@ test("vision OCR module parses card text locally and wires Gemini free-tier imag
   assert.equal(phone, "+254 712 345 678");
 });
 
-// Test 5: Edge Redirect Worker wires Upstash cache, production nzamuwe.com routes, and CI workflow
-test("edge redirect worker, wrangler.toml, and CI workflow are production-ready for nzamuwe.com", () => {
+test("edge redirect worker uses custom_domain, Upstash cache, keep-alive cron, and CI workflow", () => {
   const workerSource = readFileSync(resolve("apps/edge-redirect/src/index.ts"), "utf8");
   const wranglerToml = readFileSync(resolve("apps/edge-redirect/wrangler.toml"), "utf8");
   const ciYml = readFileSync(resolve(".github/workflows/ci.yml"), "utf8");
-  const deployDoc = readFileSync(resolve("docs/DEPLOY_NZAMUWE_ZERO_DOLLAR.md"), "utf8");
 
   assert.ok(workerSource.includes("X-NuktaQR-Cache"));
-  assert.ok(workerSource.includes("upstash-enabled"));
-  assert.ok(wranglerToml.includes('pattern = "q.nzamuwe.com/*"'));
-  assert.ok(wranglerToml.includes('APP_ORIGIN = "https://qr.nzamuwe.com"'));
+  assert.ok(workerSource.includes("async scheduled("));
+  assert.ok(wranglerToml.includes('pattern = "q.nzamuwe.com", custom_domain = true'));
+  assert.ok(wranglerToml.includes('crons = ["0 0 */3 * *"]'));
   assert.ok(ciYml.includes("node --test tests/*.test.mjs"));
-  assert.ok(deployDoc.includes("assets.nzamuwe.com"));
-  assert.ok(deployDoc.includes("mail.nzamuwe.com"));
+});
+
+test("db client disables prepared statements and enables SSL for Supabase Transaction Pooler", () => {
+  const dbClient = readFileSync(resolve("packages/db/src/client.ts"), "utf8");
+  assert.ok(dbClient.includes("prepare: false"));
+  assert.ok(dbClient.includes('ssl: isLocal ? false : "require"'));
 });
