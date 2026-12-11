@@ -6,7 +6,8 @@ import {
   getFieldsForSolution,
   buildDirectQrContent,
 } from "@nuktaqr/solutions";
-import { OUTER_SHAPES } from "@nuktaqr/qr-engine";
+import { OUTER_SHAPES, type QrConfidenceReport } from "@nuktaqr/qr-engine";
+import { StudioMobilePreview } from "./StudioMobilePreview";
 
 const BODY_SHAPES = [
   { id: "square", label: "Square" },
@@ -54,6 +55,54 @@ const COLOR_PRESETS = [
 ];
 
 type StudioTab = "solution" | "content" | "design";
+type ViewportMode = "qr" | "mobile";
+
+const DRAFT_STORAGE_KEY = "nuktaqr:studio:draft:v1";
+
+interface StudioSnapshot {
+  name: string;
+  solutionType: string;
+  mode: "dynamic" | "static";
+  payload: Record<string, unknown>;
+  bodyShape: string;
+  eyeFrameShape: string;
+  eyeBallShape: string;
+  outerShape: string;
+  frameStyle: string;
+  frameText: string;
+  fgColor: string;
+  fgGradEnd: string;
+  bgColor: string;
+  logoUrl: string;
+  bgImageUrl: string;
+  margin: number;
+}
+
+const DEFAULT_SNAPSHOT: StudioSnapshot = {
+  name: "My Branded QR",
+  solutionType: "digital-business-card",
+  mode: "dynamic",
+  payload: {
+    firstName: "Prince",
+    lastName: "Nzamuwe",
+    title: "Creator",
+    organization: "NuktaQR",
+    website: "https://nzamuwe.com",
+  },
+  bodyShape: "rounded",
+  eyeFrameShape: "rounded",
+  eyeBallShape: "circle",
+  outerShape: "none",
+  frameStyle: "scan-me-bottom",
+  frameText: "SCAN ME",
+  fgColor: "#0E1726",
+  fgGradEnd: "",
+  bgColor: "#FFFFFF",
+  logoUrl: "",
+  bgImageUrl: "",
+  margin: 4,
+};
+
 
 function hexToLuminance(hex: string): number {
   const clean = hex.replace("#", "").trim();
@@ -73,38 +122,98 @@ function getContrastRatio(fg: string, bg: string): number {
 
 export function QrStudioPreview() {
   const [activeTab, setActiveTab] = useState<StudioTab>("content");
+  const [viewportMode, setViewportMode] = useState<ViewportMode>("qr");
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
-
-  const [name, setName] = useState("My Branded QR");
   const [solutionCategory, setSolutionCategory] = useState("all");
-  const [solutionType, setSolutionType] = useState("digital-business-card");
-  const [mode, setMode] = useState<"dynamic" | "static">("dynamic");
-  const [payload, setPayload] = useState<Record<string, unknown>>({
-    firstName: "Prince",
-    lastName: "Nzamuwe",
-    title: "Creator",
-    organization: "NuktaQR",
-    website: "https://nzamuwe.com",
-  });
+
+  const [snap, setSnap] = useState<StudioSnapshot>(DEFAULT_SNAPSHOT);
+  const [past, setPast] = useState<StudioSnapshot[]>([]);
+  const [future, setFuture] = useState<StudioSnapshot[]>([]);
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+
   const [passcode, setPasscode] = useState("");
-  const [bodyShape, setBodyShape] = useState("rounded");
-  const [eyeFrameShape, setEyeFrameShape] = useState("rounded");
-  const [eyeBallShape, setEyeBallShape] = useState("circle");
-  const [outerShape, setOuterShape] = useState("none");
-  const [frameStyle, setFrameStyle] = useState("scan-me-bottom");
-  const [frameText, setFrameText] = useState("SCAN ME");
-  const [fgColor, setFgColor] = useState("#0E1726");
-  const [fgGradEnd, setFgGradEnd] = useState("");
-  const [bgColor, setBgColor] = useState("#FFFFFF");
-  const [logoUrl, setLogoUrl] = useState("");
-  const [bgImageUrl, setBgImageUrl] = useState("");
   const [pngResolution, setPngResolution] = useState(2048);
+  const [cmykPrepress, setCmykPrepress] = useState(false);
 
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
+  const [confidence, setConfidence] = useState<QrConfidenceReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  // Restore local draft on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StudioSnapshot>;
+        setSnap((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      // Ignore corrupt draft
+    }
+  }, []);
+
+  // Auto-save draft locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+      setDraftSavedAt("Draft saved");
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [snap]);
+
+  const updateSnap = useCallback(
+    (updater: (prev: StudioSnapshot) => StudioSnapshot) => {
+      setSnap((prev) => {
+        const next = updater(prev);
+        setPast((h) => [...h.slice(-29), prev]);
+        setFuture([]);
+        return next;
+      });
+    },
+    []
+  );
+
+  const undo = useCallback(() => {
+    setPast((h) => {
+      if (h.length === 0) return h;
+      const previous = h[h.length - 1]!;
+      setSnap((curr) => {
+        setFuture((f) => [curr, ...f.slice(0, 29)]);
+        return previous;
+      });
+      return h.slice(0, -1);
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const next = f[0]!;
+      setSnap((curr) => {
+        setPast((h) => [...h.slice(-29), curr]);
+        return next;
+      });
+      return f.slice(1);
+    });
+  }, []);
+
+  // Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z shortcuts
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo, redo]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(["all"]);
@@ -118,61 +227,70 @@ export function QrStudioPreview() {
   }, [solutionCategory]);
 
   const currentSolution = useMemo(
-    () => QR_SOLUTIONS.find((s) => s.id === solutionType) ?? QR_SOLUTIONS[0],
-    [solutionType]
+    () => QR_SOLUTIONS.find((s) => s.id === snap.solutionType) ?? QR_SOLUTIONS[0],
+    [snap.solutionType]
   );
 
-  const fields = getFieldsForSolution(solutionType);
-  const directContent =
-    buildDirectQrContent(solutionType, payload) ??
-    String(payload.targetUrl || "https://q.nzamuwe.com/demo");
+  const hasHostedPage = Boolean(currentSolution?.hasHostedPage);
+  const instantContrast = useMemo(() => getContrastRatio(snap.fgColor, snap.bgColor), [snap.fgColor, snap.bgColor]);
 
-  const contrastRatio = useMemo(() => getContrastRatio(fgColor, bgColor), [fgColor, bgColor]);
-  const lowContrast = contrastRatio < 3.0;
+  useEffect(() => {
+    if (!hasHostedPage && viewportMode === "mobile") {
+      setViewportMode("qr");
+    }
+  }, [hasHostedPage, viewportMode]);
+
+  const fields = getFieldsForSolution(snap.solutionType);
+  const directContent =
+    buildDirectQrContent(snap.solutionType, snap.payload) ??
+    String(snap.payload.targetUrl || "https://q.nzamuwe.com/demo");
 
   const designPayload = useMemo(
     () => ({
-      bodyShape,
-      eyeFrameShape,
-      eyeBallShape,
-      outerShape,
-      frameStyle,
-      frameText,
-      foregroundColor: fgColor,
-      ...(fgGradEnd ? { foregroundGradientEnd: fgGradEnd } : {}),
-      backgroundColor: bgColor,
-      ...(logoUrl ? { logoUrl } : {}),
-      ...(bgImageUrl ? { backgroundImageUrl: bgImageUrl } : {}),
+      bodyShape: snap.bodyShape,
+      eyeFrameShape: snap.eyeFrameShape,
+      eyeBallShape: snap.eyeBallShape,
+      outerShape: snap.outerShape,
+      frameStyle: snap.frameStyle,
+      frameText: snap.frameText,
+      foregroundColor: snap.fgColor,
+      ...(snap.fgGradEnd ? { foregroundGradientEnd: snap.fgGradEnd } : {}),
+      backgroundColor: snap.bgColor,
+      margin: snap.margin,
+      ...(snap.logoUrl ? { logoUrl: snap.logoUrl } : {}),
+      ...(snap.bgImageUrl ? { backgroundImageUrl: snap.bgImageUrl } : {}),
     }),
-    [
-      bodyShape,
-      eyeFrameShape,
-      eyeBallShape,
-      outerShape,
-      frameStyle,
-      frameText,
-      fgColor,
-      fgGradEnd,
-      bgColor,
-      logoUrl,
-      bgImageUrl,
-    ]
+    [snap]
   );
 
   const renderPreview = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/v1/qr/render", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          data: directContent,
-          format: "svg",
-          design: designPayload,
+      const [renderRes, analyzeRes] = await Promise.all([
+        fetch("/api/v1/qr/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            data: directContent,
+            format: "svg",
+            design: designPayload,
+          }),
         }),
-      });
-      if (res.ok) {
-        setSvgMarkup(await res.text());
+        fetch("/api/v1/qr/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            data: directContent,
+            design: designPayload,
+          }),
+        }),
+      ]);
+      if (renderRes.ok) {
+        setSvgMarkup(await renderRes.text());
+      }
+      if (analyzeRes.ok) {
+        const json = (await analyzeRes.json()) as { data?: QrConfidenceReport };
+        if (json.data) setConfidence(json.data);
       }
     } finally {
       setLoading(false);
@@ -206,9 +324,9 @@ export function QrStudioPreview() {
         });
         return;
       }
-      const url = data.data?.url || data.url;
+      const url = data.data?.publicUrl || data.data?.url || data.url;
       if (url) {
-        setLogoUrl(url);
+        updateSnap((p) => ({ ...p, logoUrl: url }));
         setStatusMsg({ type: "ok", text: "Logo uploaded to Cloudflare R2 and applied." });
       }
     } finally {
@@ -216,18 +334,25 @@ export function QrStudioPreview() {
     }
   }
 
-  async function downloadVector(format: "svg" | "pdf" | "eps") {
+  async function downloadVector(format: "svg" | "pdf" | "eps" | "proof-sheet") {
+    const prepress =
+      format === "pdf" && cmykPrepress
+        ? { colorSpace: "cmyk" as const, bleedMm: 3, cropMarks: true }
+        : undefined;
+
     const res = await fetch("/api/v1/qr/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data: directContent, format, design: designPayload }),
+      body: JSON.stringify({ data: directContent, format, design: designPayload, prepress }),
     });
     if (!res.ok) return;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
+    const slugName = snap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "nuktaqr";
+    const ext = format === "proof-sheet" ? "proof-sheet.pdf" : format;
     a.href = url;
-    a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "nuktaqr"}.${format}`;
+    a.download = `${slugName}.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -244,13 +369,13 @@ export function QrStudioPreview() {
       canvas.height = Math.round((img.height / img.width) * pngResolution) || pngResolution;
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        ctx.fillStyle = bgColor;
+        ctx.fillStyle = snap.bgColor;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const pngUrl = canvas.toDataURL("image/png");
         const a = document.createElement("a");
         a.href = pngUrl;
-        a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "nuktaqr"}-${pngResolution}px.png`;
+        a.download = `${snap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "nuktaqr"}-${pngResolution}px.png`;
         a.click();
       }
       URL.revokeObjectURL(url);
@@ -266,11 +391,11 @@ export function QrStudioPreview() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
-          mode,
-          solutionType,
-          targetUrl: typeof payload.targetUrl === "string" ? payload.targetUrl : undefined,
-          payload,
+          name: snap.name,
+          mode: snap.mode,
+          solutionType: snap.solutionType,
+          targetUrl: typeof snap.payload.targetUrl === "string" ? snap.payload.targetUrl : undefined,
+          payload: snap.payload,
           designConfig: designPayload,
           passcode: passcode.trim() || undefined,
         }),
@@ -294,17 +419,61 @@ export function QrStudioPreview() {
     }
   }
 
+  const gradeBadgeStyle =
+    confidence?.grade === "risky"
+      ? "border-red-200 bg-red-50 text-red-700"
+      : confidence?.grade === "caution"
+        ? "border-amber-200 bg-amber-50 text-amber-800"
+        : "border-emerald-200 bg-emerald-50 text-emerald-800";
+
   const previewCardContent = (
     <>
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold text-[#0E1726]">Live preview</span>
-        <span className="text-xs text-[#475569]">
-          {loading ? "Updating..." : "Auto-synced"}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {hasHostedPage ? (
+          <div className="inline-flex rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewportMode("qr")}
+              className={`rounded-md px-2.5 py-1 font-semibold ${
+                viewportMode === "qr" ? "bg-[#0E1726] text-white" : "text-[#475569]"
+              }`}
+            >
+              QR Code
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewportMode("mobile")}
+              className={`rounded-md px-2.5 py-1 font-semibold ${
+                viewportMode === "mobile" ? "bg-[#0E1726] text-white" : "text-[#475569]"
+              }`}
+            >
+              Mobile Page
+            </button>
+          </div>
+        ) : (
+          <span className="text-sm font-semibold text-[#0E1726]">Live preview</span>
+        )}
+
+        <div className="flex items-center gap-2">
+          {confidence && (
+            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${gradeBadgeStyle}`}>
+              {confidence.grade === "safe" ? "Scan safe" : confidence.grade}
+            </span>
+          )}
+          <span className="text-xs text-[#475569]">
+            {loading ? "Syncing..." : "Live"}
+          </span>
+        </div>
       </div>
 
       <div className="studio-stage mt-3 flex min-h-[260px] items-center justify-center rounded-xl border border-[#E2E7EE] p-5">
-        {svgMarkup ? (
+        {viewportMode === "mobile" && hasHostedPage ? (
+          <StudioMobilePreview
+            name={snap.name}
+            solutionType={snap.solutionType}
+            payload={snap.payload}
+          />
+        ) : svgMarkup ? (
           <div
             className="w-56 max-w-full rounded-xl bg-white p-3 shadow-sm sm:w-64 [&>svg]:h-auto [&>svg]:w-full"
             dangerouslySetInnerHTML={{ __html: svgMarkup }}
@@ -314,10 +483,33 @@ export function QrStudioPreview() {
         )}
       </div>
 
-      {lowContrast && (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Low color contrast ({contrastRatio.toFixed(1)}:1). Darker foreground ink on a lighter background scans more reliably.
-        </p>
+      {/* Scan Confidence & Print Readiness Meter */}
+      {confidence && (
+        <div className="mt-3 rounded-xl border border-[#E2E7EE] bg-[#F7F8FA] p-3 text-xs">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div>
+              <span className="block text-[10px] uppercase text-[#526075]">Contrast</span>
+              <strong className="font-mono text-[#0E1726]">{confidence.contrastRatio}:1</strong>
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase text-[#526075]">ECC Left</span>
+              <strong className="font-mono text-[#0E1726]">
+                {confidence.effectiveEcl} · {confidence.eccMarginRemainingPct}%
+              </strong>
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase text-[#526075]">Min Print</span>
+              <strong className="font-mono text-[#0E1726]">{confidence.minSafePrintMm}mm</strong>
+            </div>
+          </div>
+          {confidence.warnings.length > 0 && (
+            <ul className="mt-2 space-y-1 border-t border-[#E2E7EE] pt-2 text-[11px] text-amber-900">
+              {confidence.warnings.map((w, i) => (
+                <li key={i}>• {w}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       <div className="mt-4 flex flex-col gap-2">
@@ -345,7 +537,7 @@ export function QrStudioPreview() {
 
       <div className="mt-4 space-y-3 border-t border-[#E2E7EE] pt-4">
         <div className="flex items-center justify-between text-xs text-[#475569]">
-          <label htmlFor="export-res-select">Export resolution</label>
+          <label htmlFor="export-res-select">PNG resolution</label>
           <select
             id="export-res-select"
             value={pngResolution}
@@ -358,6 +550,16 @@ export function QrStudioPreview() {
             <option value={4096}>4096 × 4096 (Print)</option>
           </select>
         </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-[#0E1726]">
+          <input
+            type="checkbox"
+            checked={cmykPrepress}
+            onChange={(e) => setCmykPrepress(e.target.checked)}
+            className="h-3.5 w-3.5 accent-[#0D6E6E]"
+          />
+          <span>PDF Pre-Press: DeviceCMYK + 3mm bleed & crop marks</span>
+        </label>
 
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -372,14 +574,14 @@ export function QrStudioPreview() {
             onClick={() => downloadVector("svg")}
             className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-xs font-semibold text-[#0E1726] hover:bg-[#F7F8FA]"
           >
-            Download SVG
+            SVG 1.1 (Print)
           </button>
           <button
             type="button"
             onClick={() => downloadVector("pdf")}
             className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-xs font-semibold text-[#0E1726] hover:bg-[#F7F8FA]"
           >
-            Download PDF
+            {cmykPrepress ? "CMYK PDF" : "Download PDF"}
           </button>
           <button
             type="button"
@@ -389,6 +591,14 @@ export function QrStudioPreview() {
             Download EPS
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => downloadVector("proof-sheet")}
+          className="w-full rounded-lg border border-dashed border-[#0D6E6E]/40 bg-[#0D6E6E]/5 px-3 py-2 text-xs font-semibold text-[#0D6E6E] hover:bg-[#0D6E6E]/10"
+        >
+          Print Calibration Proof Sheet (15 / 20 / 30 / 50mm A4)
+        </button>
       </div>
     </>
   );
@@ -398,44 +608,73 @@ export function QrStudioPreview() {
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
         {/* Left Focused Tabbed Studio */}
         <div className="space-y-4 lg:col-span-7">
-          {/* Active Solution Summary + Mode Toggle */}
+          {/* Active Solution Summary + Undo/Redo + Mode Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2E7EE] bg-white px-4 py-3">
             <div className="min-w-0">
-              <p className="text-xs text-[#475569]">Selected solution</p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs text-[#475569]">Selected solution</p>
+                {draftSavedAt && (
+                  <span className="text-[11px] text-[#0D6E6E]">· {draftSavedAt}</span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setActiveTab("solution")}
                 className="flex items-center gap-1.5 text-sm font-semibold text-[#0E1726] hover:text-[#0D6E6E]"
               >
-                <span className="truncate">{currentSolution?.name ?? solutionType}</span>
+                <span className="truncate">{currentSolution?.name ?? snap.solutionType}</span>
                 <span className="text-xs font-medium text-[#0D6E6E]">Change</span>
               </button>
             </div>
-            <div className="inline-flex rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setMode("dynamic")}
-                aria-pressed={mode === "dynamic"}
-                className={`rounded-md px-3 py-1.5 font-medium ${
-                  mode === "dynamic" ? "bg-[#0D6E6E] text-white" : "text-[#475569]"
-                }`}
-              >
-                Dynamic
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("static")}
-                aria-pressed={mode === "static"}
-                className={`rounded-md px-3 py-1.5 font-medium ${
-                  mode === "static" ? "bg-[#0D6E6E] text-white" : "text-[#475569]"
-                }`}
-              >
-                Static
-              </button>
+
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg border border-[#E2E7EE] bg-white p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={undo}
+                  disabled={past.length === 0}
+                  title="Undo (Ctrl+Z)"
+                  className="rounded px-2 py-1 font-medium text-[#0E1726] hover:bg-[#F7F8FA] disabled:opacity-35"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={redo}
+                  disabled={future.length === 0}
+                  title="Redo (Ctrl+Shift+Z)"
+                  className="rounded px-2 py-1 font-medium text-[#0E1726] hover:bg-[#F7F8FA] disabled:opacity-35"
+                >
+                  Redo
+                </button>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => updateSnap((p) => ({ ...p, mode: "dynamic" }))}
+                  aria-pressed={snap.mode === "dynamic"}
+                  className={`rounded-md px-3 py-1.5 font-medium ${
+                    snap.mode === "dynamic" ? "bg-[#0D6E6E] text-white" : "text-[#475569]"
+                  }`}
+                >
+                  Dynamic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateSnap((p) => ({ ...p, mode: "static" }))}
+                  aria-pressed={snap.mode === "static"}
+                  className={`rounded-md px-3 py-1.5 font-medium ${
+                    snap.mode === "static" ? "bg-[#0D6E6E] text-white" : "text-[#475569]"
+                  }`}
+                >
+                  Static
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* 3-Step Tab Bar (Eliminates vertical scroll wall on mobile & desktop) */}
+          {/* 3-Step Tab Bar */}
           <div
             role="tablist"
             aria-label="QR studio steps"
@@ -468,7 +707,7 @@ export function QrStudioPreview() {
             })}
           </div>
 
-          {/* Tab 1: Solution Picker (No nested scroll trap!) */}
+          {/* Tab 1: Solution Picker */}
           {activeTab === "solution" && (
             <section className="rounded-2xl border border-[#E2E7EE] bg-white p-4 sm:p-5">
               <div className="flex gap-1.5 overflow-x-auto pb-2">
@@ -490,13 +729,13 @@ export function QrStudioPreview() {
 
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {filteredSolutions.map((sol) => {
-                  const selected = sol.id === solutionType;
+                  const selected = sol.id === snap.solutionType;
                   return (
                     <button
                       key={sol.id}
                       type="button"
                       onClick={() => {
-                        setSolutionType(sol.id);
+                        updateSnap((p) => ({ ...p, solutionType: sol.id }));
                         setActiveTab("content");
                       }}
                       className={`rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
@@ -526,8 +765,8 @@ export function QrStudioPreview() {
                   </label>
                   <input
                     id="qr-name-input"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    value={snap.name}
+                    onChange={(e) => updateSnap((p) => ({ ...p, name: e.target.value }))}
                     className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
                   />
                 </div>
@@ -535,7 +774,7 @@ export function QrStudioPreview() {
                 {fields.map((field) => {
                   const fieldId = `field-${field.key}`;
                   if (field.type === "checkbox") {
-                    const checked = Boolean(payload[field.key]);
+                    const checked = Boolean(snap.payload[field.key]);
                     return (
                       <label
                         key={field.key}
@@ -546,14 +785,19 @@ export function QrStudioPreview() {
                           id={fieldId}
                           type="checkbox"
                           checked={checked}
-                          onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.checked }))}
+                          onChange={(e) =>
+                            updateSnap((p) => ({
+                              ...p,
+                              payload: { ...p.payload, [field.key]: e.target.checked },
+                            }))
+                          }
                           className="h-4 w-4 rounded border-slate-300 accent-[#0D6E6E]"
                         />
                         <span>{field.label}</span>
                       </label>
                     );
                   }
-                  const val = String(payload[field.key] ?? "");
+                  const val = String(snap.payload[field.key] ?? "");
                   return (
                     <div key={field.key} className={field.type === "textarea" ? "sm:col-span-2" : ""}>
                       <label htmlFor={fieldId} className="mb-1 block text-xs font-medium text-[#475569]">
@@ -565,14 +809,24 @@ export function QrStudioPreview() {
                           rows={2}
                           placeholder={field.placeholder}
                           value={val}
-                          onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.value }))}
+                          onChange={(e) =>
+                            updateSnap((p) => ({
+                              ...p,
+                              payload: { ...p.payload, [field.key]: e.target.value },
+                            }))
+                          }
                           className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
                         />
                       ) : field.type === "select" && field.options ? (
                         <select
                           id={fieldId}
                           value={val || field.options[0]}
-                          onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.value }))}
+                          onChange={(e) =>
+                            updateSnap((p) => ({
+                              ...p,
+                              payload: { ...p.payload, [field.key]: e.target.value },
+                            }))
+                          }
                           className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
                         >
                           {field.options.map((opt) => (
@@ -587,7 +841,12 @@ export function QrStudioPreview() {
                           type={field.type === "number" ? "number" : "text"}
                           placeholder={field.placeholder}
                           value={val}
-                          onChange={(e) => setPayload((p) => ({ ...p, [field.key]: e.target.value }))}
+                          onChange={(e) =>
+                            updateSnap((p) => ({
+                              ...p,
+                              payload: { ...p.payload, [field.key]: e.target.value },
+                            }))
+                          }
                           className="w-full rounded-lg border border-[#E2E7EE] bg-white px-3 py-2 text-sm focus:border-[#0D6E6E] focus:outline-none"
                         />
                       )}
@@ -629,7 +888,7 @@ export function QrStudioPreview() {
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-medium text-[#475569]">Color presets</span>
                   <span className="font-mono text-[11px] text-[#475569]">
-                    Contrast {contrastRatio.toFixed(1)}:1
+                    Contrast {(confidence?.contrastRatio ?? Number(instantContrast.toFixed(1)))}:1
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -637,11 +896,14 @@ export function QrStudioPreview() {
                     <button
                       key={preset.name}
                       type="button"
-                      onClick={() => {
-                        setFgColor(preset.fg);
-                        setBgColor(preset.bg);
-                        setFgGradEnd("");
-                      }}
+                      onClick={() =>
+                        updateSnap((p) => ({
+                          ...p,
+                          fgColor: preset.fg,
+                          bgColor: preset.bg,
+                          fgGradEnd: "",
+                        }))
+                      }
                       className="flex items-center gap-1.5 rounded-full border border-[#E2E7EE] bg-white px-3 py-1.5 text-xs font-medium text-[#0E1726] hover:border-slate-300"
                     >
                       <span
@@ -660,8 +922,8 @@ export function QrStudioPreview() {
                   <input
                     aria-label="Foreground color"
                     type="color"
-                    value={fgColor}
-                    onChange={(e) => setFgColor(e.target.value)}
+                    value={snap.fgColor}
+                    onChange={(e) => updateSnap((p) => ({ ...p, fgColor: e.target.value }))}
                     className="mt-1 h-10 w-full cursor-pointer rounded-lg border border-[#E2E7EE]"
                   />
                 </label>
@@ -670,8 +932,8 @@ export function QrStudioPreview() {
                   <input
                     aria-label="Gradient end color"
                     type="color"
-                    value={fgGradEnd || fgColor}
-                    onChange={(e) => setFgGradEnd(e.target.value)}
+                    value={snap.fgGradEnd || snap.fgColor}
+                    onChange={(e) => updateSnap((p) => ({ ...p, fgGradEnd: e.target.value }))}
                     className="mt-1 h-10 w-full cursor-pointer rounded-lg border border-[#E2E7EE]"
                   />
                 </label>
@@ -680,8 +942,8 @@ export function QrStudioPreview() {
                   <input
                     aria-label="Background color"
                     type="color"
-                    value={bgColor}
-                    onChange={(e) => setBgColor(e.target.value)}
+                    value={snap.bgColor}
+                    onChange={(e) => updateSnap((p) => ({ ...p, bgColor: e.target.value }))}
                     className="mt-1 h-10 w-full cursor-pointer rounded-lg border border-[#E2E7EE]"
                   />
                 </label>
@@ -694,9 +956,9 @@ export function QrStudioPreview() {
                     <button
                       key={b.id}
                       type="button"
-                      onClick={() => setBodyShape(b.id)}
+                      onClick={() => updateSnap((p) => ({ ...p, bodyShape: b.id }))}
                       className={`rounded-lg border px-2 py-2 text-xs font-medium ${
-                        bodyShape === b.id
+                        snap.bodyShape === b.id
                           ? "border-[#0D6E6E] bg-[#0D6E6E]/10 text-[#0D6E6E]"
                           : "border-[#E2E7EE] bg-white text-[#475569] hover:bg-slate-50"
                       }`}
@@ -715,9 +977,9 @@ export function QrStudioPreview() {
                       <button
                         key={e.id}
                         type="button"
-                        onClick={() => setEyeFrameShape(e.id)}
+                        onClick={() => updateSnap((p) => ({ ...p, eyeFrameShape: e.id }))}
                         className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                          eyeFrameShape === e.id
+                          snap.eyeFrameShape === e.id
                             ? "border-[#0D6E6E] bg-[#0D6E6E]/10 text-[#0D6E6E]"
                             : "border-[#E2E7EE] bg-white text-[#475569]"
                         }`}
@@ -734,9 +996,9 @@ export function QrStudioPreview() {
                       <button
                         key={e.id}
                         type="button"
-                        onClick={() => setEyeBallShape(e.id)}
+                        onClick={() => updateSnap((p) => ({ ...p, eyeBallShape: e.id }))}
                         className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                          eyeBallShape === e.id
+                          snap.eyeBallShape === e.id
                             ? "border-[#0D6E6E] bg-[#0D6E6E]/10 text-[#0D6E6E]"
                             : "border-[#E2E7EE] bg-white text-[#475569]"
                         }`}
@@ -755,8 +1017,8 @@ export function QrStudioPreview() {
                   </label>
                   <select
                     id="outer-shape-select"
-                    value={outerShape}
-                    onChange={(e) => setOuterShape(e.target.value)}
+                    value={snap.outerShape}
+                    onChange={(e) => updateSnap((p) => ({ ...p, outerShape: e.target.value }))}
                     className="w-full rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-2 text-xs"
                   >
                     {OUTER_SHAPES.map((s) => (
@@ -772,8 +1034,8 @@ export function QrStudioPreview() {
                   </label>
                   <select
                     id="frame-style-select"
-                    value={frameStyle}
-                    onChange={(e) => setFrameStyle(e.target.value)}
+                    value={snap.frameStyle}
+                    onChange={(e) => updateSnap((p) => ({ ...p, frameStyle: e.target.value }))}
                     className="w-full rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-2 text-xs"
                   >
                     {FRAME_STYLES.map((f) => (
@@ -789,11 +1051,27 @@ export function QrStudioPreview() {
                   </label>
                   <input
                     id="frame-label-input"
-                    value={frameText}
-                    onChange={(e) => setFrameText(e.target.value)}
+                    value={snap.frameText}
+                    onChange={(e) => updateSnap((p) => ({ ...p, frameText: e.target.value }))}
                     className="w-full rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-2 text-xs"
                   />
                 </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs text-[#475569]">
+                  <label htmlFor="quiet-zone-range">ISO quiet zone margin</label>
+                  <span className="font-mono">{snap.margin} modules {snap.margin < 4 ? "(Risky)" : "(ISO Safe)"}</span>
+                </div>
+                <input
+                  id="quiet-zone-range"
+                  type="range"
+                  min={1}
+                  max={8}
+                  value={snap.margin}
+                  onChange={(e) => updateSnap((p) => ({ ...p, margin: Number(e.target.value) }))}
+                  className="mt-1 w-full accent-[#0D6E6E]"
+                />
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -805,8 +1083,8 @@ export function QrStudioPreview() {
                     <input
                       id="logo-url-input"
                       placeholder="https://assets.nzamuwe.com/..."
-                      value={logoUrl}
-                      onChange={(e) => setLogoUrl(e.target.value)}
+                      value={snap.logoUrl}
+                      onChange={(e) => updateSnap((p) => ({ ...p, logoUrl: e.target.value }))}
                       className="min-w-0 flex-1 rounded-lg border border-[#E2E7EE] px-2.5 py-1.5 text-xs"
                     />
                     <label className="cursor-pointer rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] px-3 py-1.5 text-xs font-medium text-[#0E1726] hover:bg-slate-200/70">
@@ -827,8 +1105,8 @@ export function QrStudioPreview() {
                   <input
                     id="bg-image-input"
                     placeholder="https://assets.nzamuwe.com/..."
-                    value={bgImageUrl}
-                    onChange={(e) => setBgImageUrl(e.target.value)}
+                    value={snap.bgImageUrl}
+                    onChange={(e) => updateSnap((p) => ({ ...p, bgImageUrl: e.target.value }))}
                     className="w-full rounded-lg border border-[#E2E7EE] px-2.5 py-1.5 text-xs"
                   />
                 </div>
@@ -843,7 +1121,7 @@ export function QrStudioPreview() {
         </aside>
       </div>
 
-      {/* Mobile Fixed Thumb-Zone Preview Dock (Always visible without scrolling!) */}
+      {/* Mobile Fixed Thumb-Zone Preview Dock */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E2E7EE] bg-white/95 px-4 py-2.5 shadow-[0_-4px_16px_rgba(14,23,38,0.08)] backdrop-blur lg:hidden">
         <div className="mx-auto flex max-w-lg items-center gap-3">
           <button
@@ -868,10 +1146,10 @@ export function QrStudioPreview() {
             className="flex-1 rounded-lg border border-[#E2E7EE] bg-[#F7F8FA] px-3 py-2.5 text-left"
           >
             <span className="block text-xs font-semibold text-[#0E1726]">
-              Preview & Download
+              Preview & Export {confidence ? `· ${confidence.grade === "safe" ? "Safe" : confidence.grade}` : ""}
             </span>
             <span className="block text-[11px] text-[#475569]">
-              {loading ? "Updating QR..." : "PNG, SVG, PDF, EPS"}
+              {loading ? "Updating QR..." : "PNG, SVG 1.1, CMYK PDF, Proof"}
             </span>
           </button>
 
@@ -900,7 +1178,7 @@ export function QrStudioPreview() {
             className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
-              <span className="text-xs font-medium text-[#475569]">{name}</span>
+              <span className="text-xs font-medium text-[#475569]">{snap.name}</span>
               <button
                 type="button"
                 onClick={() => setMobilePreviewOpen(false)}
