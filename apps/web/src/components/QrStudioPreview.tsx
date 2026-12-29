@@ -130,6 +130,7 @@ export function QrStudioPreview() {
   const [past, setPast] = useState<StudioSnapshot[]>([]);
   const [future, setFuture] = useState<StudioSnapshot[]>([]);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const draftReadyRef = useRef(false);
 
   const [passcode, setPasscode] = useState("");
   const [pngResolution, setPngResolution] = useState(2048);
@@ -142,24 +143,29 @@ export function QrStudioPreview() {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  // Restore local draft on mount
+  // Restore local draft on mount without clobbering it first
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StudioSnapshot>;
-        setSnap((prev) => ({ ...prev, ...parsed }));
+    const id = window.setTimeout(() => {
+      try {
+        const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<StudioSnapshot>;
+          setSnap((prev) => ({ ...prev, ...parsed }));
+          setDraftSavedAt("Draft restored");
+        }
+      } catch {
+        // Ignore corrupt draft
       }
-    } catch {
-      // Ignore corrupt draft
-    }
+      draftReadyRef.current = true;
+    }, 0);
+    return () => window.clearTimeout(id);
   }, []);
 
   // Auto-save draft locally
   useEffect(() => {
+    if (!draftReadyRef.current) return;
     try {
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
-      setDraftSavedAt("Draft saved");
     } catch {
       // Ignore storage quota errors
     }
@@ -173,6 +179,7 @@ export function QrStudioPreview() {
         setFuture([]);
         return next;
       });
+      setDraftSavedAt("Draft saved");
     },
     []
   );
@@ -234,11 +241,7 @@ export function QrStudioPreview() {
   const hasHostedPage = Boolean(currentSolution?.hasHostedPage);
   const instantContrast = useMemo(() => getContrastRatio(snap.fgColor, snap.bgColor), [snap.fgColor, snap.bgColor]);
 
-  useEffect(() => {
-    if (!hasHostedPage && viewportMode === "mobile") {
-      setViewportMode("qr");
-    }
-  }, [hasHostedPage, viewportMode]);
+  const effectiveViewportMode: ViewportMode = hasHostedPage ? viewportMode : "qr";
 
   const fields = getFieldsForSolution(snap.solutionType);
   const directContent =
@@ -435,7 +438,7 @@ export function QrStudioPreview() {
               type="button"
               onClick={() => setViewportMode("qr")}
               className={`rounded-md px-2.5 py-1 font-semibold ${
-                viewportMode === "qr" ? "bg-[#0E1726] text-white" : "text-[#475569]"
+                effectiveViewportMode === "qr" ? "bg-[#0E1726] text-white" : "text-[#475569]"
               }`}
             >
               QR Code
@@ -444,7 +447,7 @@ export function QrStudioPreview() {
               type="button"
               onClick={() => setViewportMode("mobile")}
               className={`rounded-md px-2.5 py-1 font-semibold ${
-                viewportMode === "mobile" ? "bg-[#0E1726] text-white" : "text-[#475569]"
+                effectiveViewportMode === "mobile" ? "bg-[#0E1726] text-white" : "text-[#475569]"
               }`}
             >
               Mobile Page
@@ -467,7 +470,7 @@ export function QrStudioPreview() {
       </div>
 
       <div className="studio-stage mt-3 flex min-h-[260px] items-center justify-center rounded-xl border border-[#E2E7EE] p-5">
-        {viewportMode === "mobile" && hasHostedPage ? (
+        {effectiveViewportMode === "mobile" && hasHostedPage ? (
           <StudioMobilePreview
             name={snap.name}
             solutionType={snap.solutionType}

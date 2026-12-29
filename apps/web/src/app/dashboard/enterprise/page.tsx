@@ -56,9 +56,28 @@ export default function EnterprisePage() {
   }
 
   useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let active = true;
+    (async () => {
+      const [dRes, tRes, kRes, wRes] = await Promise.all([
+        fetch("/api/v1/domains"),
+        fetch("/api/v1/team"),
+        fetch("/api/v1/keys"),
+        fetch("/api/v1/webhooks"),
+      ]);
+      if (!active) return;
+      if (dRes.status === 401) {
+        router.push("/login");
+        return;
+      }
+      if (dRes.ok) setDomains((await dRes.json()).data ?? []);
+      if (tRes.ok) setSubAccounts((await tRes.json()).subAccounts ?? []);
+      if (kRes.ok) setApiKeys((await kRes.json()).data ?? []);
+      if (wRes.ok) setWebhooks((await wRes.json()).data ?? []);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function addDomain(e: React.FormEvent) {
     e.preventDefault();

@@ -71,9 +71,36 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let active = true;
+    (async () => {
+      try {
+        const meRes = await fetch("/api/v1/auth/me");
+        if (!active) return;
+        if (meRes.status === 401) {
+          router.push("/login");
+          return;
+        }
+        const [fRes, qRes] = await Promise.all([
+          fetch("/api/v1/folders"),
+          fetch("/api/v1/qr"),
+        ]);
+        if (!active) return;
+        if (fRes.ok) {
+          const fJson = await fRes.json();
+          setFolders(fJson.data ?? []);
+        }
+        if (qRes.ok) {
+          const qJson = await qRes.json();
+          setQrList(qJson.data ?? []);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function createFolder(e: React.FormEvent) {
     e.preventDefault();
