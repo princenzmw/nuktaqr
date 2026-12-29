@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 
 const webhookSchema = z.object({
   url: z.string().url(),
-  events: z.array(z.string()).min(1).default(["qr.scanned", "lead.created", "form.submitted"]),
+  events: z.array(z.string()).min(1).max(20).default(["qr.scanned", "lead.created", "form.submitted"]),
 });
 
 export async function GET() {
