@@ -16,9 +16,10 @@ const bulkApiSchema = z.object({
         slug: z.string().optional(),
         solutionType: z.string().default("digital-business-card"),
         targetUrl: z.string().optional(),
-        payload: z.record(z.unknown()).default({}),
+        payload: z.record(z.string(), z.unknown()).default({}),
       })
     )
+    .max(500)
     .optional(),
 });
 

@@ -4,7 +4,7 @@ import { db, qrCodes, formSubmissions } from "@nuktaqr/db";
 import { z } from "zod";
 
 const submitSchema = z.object({
-  answers: z.record(z.unknown()),
+  answers: z.record(z.string(), z.unknown()),
   rating: z.number().int().min(1).max(5).optional(),
 });
 
