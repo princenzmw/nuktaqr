@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
@@ -6,9 +7,9 @@ import { db, qrCodes } from "@nuktaqr/db";
 import { verifyToken } from "@/lib/auth";
 import { PublicSolutionClient } from "@/components/PublicSolutionClient";
 
-async function findPublicRecord(slug: string) {
+const findPublicRecord = cache(async (slug: string) => {
   return db.query.qrCodes.findFirst({ where: eq(qrCodes.slug, slug) }).catch(() => null);
-}
+});
 
 export async function generateMetadata({
   params,
