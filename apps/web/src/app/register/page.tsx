@@ -5,6 +5,36 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandMark } from "@/components/BrandMark";
 
+function formatRegisterError(error: unknown): string {
+  if (typeof error === "string" && error.trim()) {
+    return error;
+  }
+  if (error && typeof error === "object") {
+    const { formErrors, fieldErrors } = error as {
+      formErrors?: unknown;
+      fieldErrors?: Record<string, unknown>;
+    };
+    const parts: string[] = [];
+    if (Array.isArray(formErrors)) {
+      for (const msg of formErrors) {
+        if (typeof msg === "string" && msg.trim()) parts.push(msg);
+      }
+    }
+    if (fieldErrors && typeof fieldErrors === "object") {
+      for (const [field, messages] of Object.entries(fieldErrors)) {
+        if (Array.isArray(messages)) {
+          const valid = messages.filter((m): m is string => typeof m === "string" && m.trim().length > 0);
+          if (valid.length > 0) parts.push(`${field}: ${valid.join(", ")}`);
+        }
+      }
+    }
+    if (parts.length > 0) {
+      return parts.join("; ");
+    }
+  }
+  return "Registration failed.";
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -29,12 +59,20 @@ export default function RegisterPage() {
           password,
         }),
       });
-      const data = await res.json();
+      let data: { error?: unknown } | null = null;
+      try {
+        data = (await res.json()) as { error?: unknown };
+      } catch {
+        setError("Could not reach the server. Please try again.");
+        return;
+      }
       if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : "Registration failed.");
+        setError(formatRegisterError(data?.error));
         return;
       }
       router.push("/dashboard");
+    } catch {
+      setError("Could not reach the server. Please try again.");
     } finally {
       setLoading(false);
     }
