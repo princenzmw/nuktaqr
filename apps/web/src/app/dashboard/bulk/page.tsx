@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { QR_SOLUTIONS } from "@nuktaqr/solutions";
+import { PRINT_SHEET_PRESETS, type PrintSheetPresetName } from "@nuktaqr/qr-engine";
 
 interface BatchRow {
   id: string;
@@ -28,6 +29,7 @@ export default function BulkPage() {
   const [csvText, setCsvText] = useState("");
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [sheetPreset, setSheetPreset] = useState<PrintSheetPresetName>("a4");
 
   async function loadBatches() {
     try {
@@ -199,9 +201,25 @@ export default function BulkPage() {
       </form>
 
       <section className="rounded-2xl border border-[#E2E7EE] bg-white p-6 shadow-sm">
-        <h2 className="text-base font-semibold text-[#0E1726]">
-          Completed batches ({batches.length})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold text-[#0E1726]">
+            Completed batches ({batches.length})
+          </h2>
+          <label className="flex items-center gap-2 text-xs text-[#526075]">
+            <span>Sheet layout</span>
+            <select
+              value={sheetPreset}
+              onChange={(e) => setSheetPreset(e.target.value as PrintSheetPresetName)}
+              className="rounded-lg border border-[#E2E7EE] bg-white px-2.5 py-1 text-xs text-[#0E1726] focus:border-[#0D6E6E] focus:outline-none"
+            >
+              {Object.values(PRINT_SHEET_PRESETS).map((preset) => (
+                <option key={preset.name} value={preset.name}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         {loading ? (
           <div className="mt-4 h-16 animate-pulse rounded-xl bg-[#F7F8FA]" />
         ) : batches.length === 0 ? (
@@ -227,10 +245,10 @@ export default function BulkPage() {
                   </p>
                 </div>
                 <a
-                  href={`/api/v1/bulk/${b.id}/print-sheet?cols=3&rows=4`}
+                  href={`/api/v1/bulk/${b.id}/print-sheet?preset=${sheetPreset}`}
                   className="rounded-lg border border-[#E2E7EE] bg-white px-3 py-1.5 text-xs font-semibold text-[#0D6E6E] hover:bg-[#0D6E6E]/5"
                 >
-                  Download A4 print sheet (PDF)
+                  Download {PRINT_SHEET_PRESETS[sheetPreset].name.toUpperCase()} print sheet (PDF)
                 </a>
               </div>
             ))}
