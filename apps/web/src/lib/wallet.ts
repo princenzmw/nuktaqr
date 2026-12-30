@@ -1,4 +1,11 @@
 import { createSign } from "node:crypto";
+import {
+  buildAppleWalletDeferredPass as createAppleWalletDeferredPass,
+  buildSignedAppleWalletPkpass,
+  isAppleWalletConfigured,
+} from "@nuktaqr/wallet";
+
+export { buildSignedAppleWalletPkpass, isAppleWalletConfigured };
 
 export interface WalletPassInput {
   serialNumber: string;
@@ -109,39 +116,8 @@ export function buildGoogleWalletSaveUrl(
 }
 
 export function buildAppleWalletDeferredPass(input: WalletPassInput) {
-  const passTypeIdentifier =
-    process.env.APPLE_PASS_TYPE_IDENTIFIER || "pass.com.nzamuwe.nuktaqr";
-  const teamIdentifier = process.env.APPLE_TEAM_IDENTIFIER || "PENDING_APPLE_DEV";
-
-  const passJson = {
-    formatVersion: 1,
-    passTypeIdentifier,
-    serialNumber: input.serialNumber,
-    teamIdentifier,
-    organizationName: input.company || "NuktaQR",
-    description: `${input.fullName} Digital Card`,
-    backgroundColor: input.accentHex || "#0F172A",
-    foregroundColor: "#FFFFFF",
-    barcode: {
-      message: input.qrUrl,
-      format: "PKBarcodeFormatQR",
-      messageEncoding: "iso-8859-1",
-    },
-    generic: {
-      primaryFields: [{ key: "name", label: "NAME", value: input.fullName }],
-      secondaryFields: [
-        ...(input.jobTitle ? [{ key: "title", label: "TITLE", value: input.jobTitle }] : []),
-        ...(input.company ? [{ key: "company", label: "COMPANY", value: input.company }] : []),
-      ],
-    },
-  };
-
   return {
-    provider: "apple" as const,
-    signed: false,
+    ...createAppleWalletDeferredPass(input),
     status: "deferred_paid_signing" as const,
-    passJson,
-    nextStep:
-      "Apple Wallet .pkpass signing requires an Apple Developer Program membership to issue APPLE_PASS_CERT_BASE64 and APPLE_WWDR_CERT_BASE64.",
   };
 }

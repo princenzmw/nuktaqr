@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { buildGoogleWalletSaveUrl, buildAppleWalletDeferredPass } from "@/lib/wallet";
+import {
+  buildAppleWalletDeferredPass,
+  buildGoogleWalletSaveUrl,
+  buildSignedAppleWalletPkpass,
+  isAppleWalletConfigured,
+} from "@/lib/wallet";
 import { z } from "zod";
 
 const schema = z.object({
@@ -22,6 +27,26 @@ export async function POST(req: Request) {
   if (parsed.data.provider === "google") {
     const result = buildGoogleWalletSaveUrl(parsed.data);
     return NextResponse.json(result);
+  }
+
+  if (isAppleWalletConfigured()) {
+    try {
+      const pkpass = buildSignedAppleWalletPkpass(parsed.data);
+      const safeName = parsed.data.serialNumber.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64) || "pass";
+      return new NextResponse(Buffer.from(pkpass), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.apple.pkpass",
+          "Content-Disposition": `attachment; filename="${safeName}.pkpass"`,
+        },
+      });
+    } catch (err) {
+      console.error("Apple Wallet signing failed:", err);
+      return NextResponse.json(
+        { error: "Apple Wallet pass signing failed. Check certificate configuration." },
+        { status: 500 }
+      );
+    }
   }
 
   const result = buildAppleWalletDeferredPass(parsed.data);

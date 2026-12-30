@@ -233,6 +233,20 @@ function PublicSolutionPageBody({
           qrUrl: window.location.href,
         }),
       });
+      const contentType = res.headers.get("content-type") ?? "";
+      if (provider === "apple" && res.ok && contentType.includes("application/vnd.apple.pkpass")) {
+        const blob = await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = `nukta-${slug}.pkpass`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+        setWalletStatus("Apple Wallet pass downloaded.");
+        return;
+      }
       const data = await res.json();
       const outcome = interpretWalletApiResult(provider, res.ok, data);
       if (outcome.saveUrl) {
