@@ -18,7 +18,12 @@ export {
 } from "./confidence";
 export { renderCalibrationProofSheetPdf } from "./proof-sheet";
 export {
+  PRINT_SHEET_PRESETS,
+  getPrintSheetPreset,
+  isPrintSheetPresetName,
   renderBulkPrintSheetPdf,
   type PrintSheetItem,
   type PrintSheetOptions,
+  type PrintSheetPreset,
+  type PrintSheetPresetName,
 } from "./print-sheet";

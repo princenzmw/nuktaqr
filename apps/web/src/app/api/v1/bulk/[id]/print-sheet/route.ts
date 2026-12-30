@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db, qrCodes } from "@nuktaqr/db";
-import { renderBulkPrintSheetPdf } from "@nuktaqr/qr-engine";
+import {
+  PRINT_SHEET_PRESETS,
+  isPrintSheetPresetName,
+  renderBulkPrintSheetPdf,
+} from "@nuktaqr/qr-engine";
 import { getCurrentSession } from "@/lib/auth";
 
 export async function GET(
@@ -13,6 +17,15 @@ export async function GET(
 
   const { id } = await context.params;
   const url = new URL(req.url);
+  const presetParam = url.searchParams.get("preset")?.trim();
+  if (presetParam && !isPrintSheetPresetName(presetParam)) {
+    return NextResponse.json(
+      {
+        error: `Unknown print-sheet preset: ${presetParam}. Valid presets: ${Object.keys(PRINT_SHEET_PRESETS).join(", ")}`,
+      },
+      { status: 400 }
+    );
+  }
   const cols = Number(url.searchParams.get("cols") ?? 3);
   const rows = Number(url.searchParams.get("rows") ?? 4);
   const shortBase = (process.env.NEXT_PUBLIC_SHORT_DOMAIN ?? "http://localhost:8787").replace(/\/+$/, "");
@@ -31,7 +44,9 @@ export async function GET(
       label: `${qr.name} (/${qr.slug})`,
       data: `${shortBase}/${qr.slug}`,
     })),
-    { columns: cols, rows }
+    presetParam && isPrintSheetPresetName(presetParam)
+      ? { preset: presetParam }
+      : { columns: cols, rows }
   );
 
   return new NextResponse(Buffer.from(pdfBytes), {
