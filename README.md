@@ -104,6 +104,19 @@ pnpm lint
 pnpm build
 ```
 
+Run the HTTP smoke tests against a local build or an existing deployment:
+
+```bash
+pnpm --filter @nuktaqr/web build
+SMOKE_START_SERVER=1 node --test tests/smoke-http.test.mjs
+```
+
+```powershell
+$env:SMOKE_START_SERVER = "1"; node --test tests/smoke-http.test.mjs
+```
+
+Set `BASE_URL=http://127.0.0.1:3000` (or `https://qr.nzamuwe.com`) instead of `SMOKE_START_SERVER=1` to check a running server. Database-backed checks skip cleanly when Postgres is unreachable or `/p/demo` is not seeded.
+
 ## Self-hosting
 
 NuktaQR runs as two services.
