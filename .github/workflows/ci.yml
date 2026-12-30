@@ -27,3 +27,29 @@ jobs:
 
       - name: Run automated sprint tests
         run: node --test tests/*.test.mjs
+
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web app
+        run: pnpm --filter @nuktaqr/web build
+
+      - name: Run HTTP smoke tests
+        env:
+          SMOKE_START_SERVER: "1"
+        run: node --test tests/smoke-http.test.mjs
