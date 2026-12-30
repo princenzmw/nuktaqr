@@ -16,6 +16,18 @@ const DEFAULT_FIELDS: SolutionField[] = [
   { key: "ctaUrl", label: "Primary Button URL", type: "url", placeholder: "https://nzamuwe.com" },
 ];
 
+const PAGE_THEME_FIELD: SolutionField = {
+  key: "theme",
+  label: "Page Theme",
+  type: "select",
+  options: ["light", "dark"],
+};
+
+/** Returns `"dark"` only when the stored payload value is `"dark"`. */
+export function parsePageTheme(value: unknown): "light" | "dark" {
+  return value === "dark" ? "dark" : "light";
+}
+
 const HIDE_NUKTA_BRANDING_FIELD: SolutionField = {
   key: "hideNuktaBranding",
   label: "Hide NuktaQR footer on the public page",
@@ -43,6 +55,7 @@ export const SOLUTION_FIELDS: Record<string, SolutionField[]> = {
     { key: "bio", label: "Short Bio", type: "textarea", placeholder: "About me..." },
     { key: "socialLinksText", label: "Social Profiles (one per line: Platform | URL)", type: "textarea", placeholder: "LinkedIn | https://linkedin.com/in/princenzmw\nX | https://x.com/princenzmw\nGitHub | https://github.com/princenzmw" },
     { key: "enableContactExchange", label: "Enable Two-Way Contact Exchange Form", type: "checkbox" },
+    PAGE_THEME_FIELD,
   ],
   "multi-url": [
     { key: "headline", label: "Profile Title", type: "text", placeholder: "Prince Nzamuwe" },
