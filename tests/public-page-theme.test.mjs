@@ -2,23 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import {
+  DEFAULT_BRAND_HEX,
+  PALETTE_SURFACES,
+  compositeOver,
+  contrastRatio,
+  deriveBrandTokens,
+  normalizeHexColor,
+} from "../apps/web/src/lib/brand-theme.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
-
-function hexLuminance(hex) {
-  const clean = hex.replace("#", "");
-  const rgb = [0, 2, 4].map((i) => {
-    const c = parseInt(clean.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-}
-
-function contrastRatio(fg, bg) {
-  const l1 = hexLuminance(fg);
-  const l2 = hexLuminance(bg);
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
 
 test("digital-business-card exposes theme select field and parsePageTheme helper", () => {
   const fieldsSrc = fs.readFileSync(path.join(root, "packages/solutions/src/fields.ts"), "utf8");
@@ -32,13 +25,19 @@ test("digital-business-card exposes theme select field and parsePageTheme helper
   assert.match(indexSrc, /parsePageTheme/);
 });
 
-test("PublicSolutionClient applies payload theme without Tailwind dark: or prefers-color-scheme", () => {
+test("PublicSolutionClient applies payload theme and derived brand CSS variables without Tailwind dark: or prefers-color-scheme", () => {
   const src = fs.readFileSync(
     path.join(root, "apps/web/src/components/PublicSolutionClient.tsx"),
     "utf8"
   );
 
   assert.match(src, /parsePageTheme\(props\.payload\.theme\)/);
+  assert.match(src, /deriveBrandTokens\(props\.payload\.brandColor,\s*theme\)/);
+  assert.match(src, /--brand-fill/);
+  assert.match(src, /--on-brand/);
+  assert.match(src, /--brand-link/);
+  assert.match(src, /--brand-badge-bg/);
+  assert.match(src, /--brand-badge-text/);
   assert.match(src, /const DARK_THEME = \{/);
   assert.equal(src.includes("dark:"), false);
   assert.equal(/prefers-color-scheme/.test(src), false);
@@ -61,4 +60,60 @@ test("dark theme text and button pairs meet WCAG AA 4.5:1 contrast", () => {
     const ratio = contrastRatio(fg, bg);
     assert.ok(ratio >= 4.5, `Expected ${fg} on ${bg} to be >= 4.5:1, got ${ratio.toFixed(2)}:1`);
   }
+});
+
+test("deriveBrandTokens satisfies WCAG AA 4.5:1 for fill, hover, link, and translucent badges across light and dark palettes", () => {
+  const samples = [
+    "#0D6E6E",
+    "#0F8080",
+    "#F3D12F",
+    "#777777",
+    "#000000",
+    "#FFFFFF",
+    "#0F0",
+    "not-a-color",
+  ];
+
+  for (const theme of ["light", "dark"]) {
+    const spec = PALETTE_SURFACES[theme];
+    const surfaces = [spec.pageBg, spec.cardBg, spec.tileBg];
+    for (const raw of samples) {
+      const tokens = deriveBrandTokens(raw, theme);
+      const expectedSource = normalizeHexColor(raw) ?? DEFAULT_BRAND_HEX;
+      assert.equal(tokens.sourceHex, expectedSource, `sourceHex must remain unmodified for ${raw}`);
+      assert.equal(tokens.brandFill, expectedSource);
+
+      const fillRatio = contrastRatio(tokens.onBrand, tokens.brandFill);
+      assert.ok(
+        fillRatio >= 4.5,
+        `${theme} ${raw}: onBrand ${tokens.onBrand} on fill ${tokens.brandFill} was ${fillRatio.toFixed(2)}:1`
+      );
+
+      const hoverRatio = contrastRatio(tokens.onBrand, tokens.brandFillHover);
+      assert.ok(
+        hoverRatio >= 4.5,
+        `${theme} ${raw}: onBrand ${tokens.onBrand} on hover ${tokens.brandFillHover} was ${hoverRatio.toFixed(2)}:1`
+      );
+
+      for (const surface of surfaces) {
+        const linkRatio = contrastRatio(tokens.brandLink, surface);
+        assert.ok(
+          linkRatio >= 4.5,
+          `${theme} ${raw}: brandLink ${tokens.brandLink} on ${surface} was ${linkRatio.toFixed(2)}:1`
+        );
+
+        const badgeBg = compositeOver(tokens.sourceHex, spec.badgeAlpha, surface);
+        const badgeRatio = contrastRatio(tokens.brandBadgeText, badgeBg);
+        assert.ok(
+          badgeRatio >= 4.5,
+          `${theme} ${raw}: brandBadgeText ${tokens.brandBadgeText} on composited ${badgeBg} was ${badgeRatio.toFixed(2)}:1`
+        );
+      }
+    }
+  }
+
+  assert.equal(deriveBrandTokens("#0D6E6E", "dark").onBrand, "#FFFFFF");
+  assert.equal(deriveBrandTokens("#F3D12F", "light").onBrand, "#000000");
+  assert.equal(deriveBrandTokens("#777777", "light").onBrand, "#000000");
+  assert.equal(deriveBrandTokens("#0F8080", "light").onBrand, "#FFFFFF");
 });

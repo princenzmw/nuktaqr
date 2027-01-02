@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { parseHideNuktaBranding, parsePageTheme } from "@nuktaqr/solutions";
+import { deriveBrandTokens } from "@/lib/brand-theme";
 import { interpretWalletApiResult } from "@/lib/google-wallet-save";
 
 const PageThemeContext = createContext<"light" | "dark">("light");
@@ -15,15 +16,17 @@ const LIGHT_THEME = {
   tileStatic: "bg-[#F7F8FA] text-[#0E1726]",
   text: "text-[#0E1726]",
   muted: "text-[#526075]",
-  accentText: "text-[#0D6E6E]",
-  buttonPrimary: "bg-[#0D6E6E] text-white hover:bg-[#0A5757]",
+  accentText: "text-[var(--brand-link)]",
+  buttonPrimary:
+    "bg-[var(--brand-fill)] text-[var(--on-brand)] hover:bg-[var(--brand-fill-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-link)]",
   buttonSecondary: "border-[#E2E7EE] bg-white text-[#0E1726] hover:bg-slate-50",
   buttonMuted: "border-[#E2E7EE] bg-white text-[#526075] hover:bg-slate-50",
-  input: "border-[#E2E7EE] bg-white text-[#0E1726] focus:border-[#0D6E6E]",
+  input: "border-[#E2E7EE] bg-white text-[#0E1726] focus:border-[var(--brand-link)]",
   panel: "border-[#E2E7EE] bg-[#F7F8FA] text-[#0E1726]",
   border: "border-[#E2E7EE]",
-  linkCard: "border-[#E2E7EE] bg-white text-[#0E1726] hover:border-[#0D6E6E] hover:text-[#0D6E6E]",
-  badge: "bg-[#0D6E6E]/10 text-[#0D6E6E]",
+  linkCard:
+    "border-[#E2E7EE] bg-white text-[#0E1726] hover:border-[var(--brand-link)] hover:text-[var(--brand-link)]",
+  badge: "bg-[var(--brand-badge-bg)] text-[var(--brand-badge-text)]",
   couponBorder: "border-[#0E1726]",
   statusOk: "border-emerald-200 bg-emerald-50 text-emerald-800",
   statusErr: "border-red-200 bg-red-50 text-red-700",
@@ -31,7 +34,7 @@ const LIGHT_THEME = {
   allergyLabel: "text-red-800",
   footerText: "text-[#526075]",
   footerLink:
-    "rounded-sm text-[#526075] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]",
+    "rounded-sm text-[#526075] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-link)]",
 } as const;
 
 const DARK_THEME = {
@@ -42,23 +45,25 @@ const DARK_THEME = {
   tileStatic: "bg-[#18243A] text-[#F1F5F9]",
   text: "text-[#F1F5F9]",
   muted: "text-[#B0C0D4]",
-  accentText: "text-[#5EEAD4]",
-  buttonPrimary: "bg-[#0D6E6E] text-white hover:bg-[#0F8080]",
+  accentText: "text-[var(--brand-link)]",
+  buttonPrimary:
+    "bg-[var(--brand-fill)] text-[var(--on-brand)] hover:bg-[var(--brand-fill-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-link)]",
   buttonSecondary: "border-[#2A3B57] bg-[#18243A] text-[#F1F5F9] hover:bg-[#22324F]",
   buttonMuted: "border-[#2A3B57] bg-[#18243A] text-[#B0C0D4] hover:bg-[#22324F]",
-  input: "border-[#2A3B57] bg-[#18243A] text-[#F1F5F9] placeholder-[#93A6BE] focus:border-[#5EEAD4]",
+  input: "border-[#2A3B57] bg-[#18243A] text-[#F1F5F9] placeholder-[#93A6BE] focus:border-[var(--brand-link)]",
   panel: "border-[#2A3B57] bg-[#18243A] text-[#F1F5F9]",
   border: "border-[#2A3B57]",
-  linkCard: "border-[#2A3B57] bg-[#111B2E] text-[#F1F5F9] hover:border-[#5EEAD4] hover:text-[#5EEAD4]",
-  badge: "bg-[#18243A] text-[#5EEAD4]",
-  couponBorder: "border-[#5EEAD4]",
+  linkCard:
+    "border-[#2A3B57] bg-[#111B2E] text-[#F1F5F9] hover:border-[var(--brand-link)] hover:text-[var(--brand-link)]",
+  badge: "bg-[var(--brand-badge-bg)] text-[var(--brand-badge-text)]",
+  couponBorder: "border-[var(--brand-link)]",
   statusOk: "border-emerald-700 bg-emerald-950 text-emerald-100",
   statusErr: "border-red-700 bg-red-950 text-red-100",
   allergyBox: "bg-red-950",
   allergyLabel: "text-red-200",
   footerText: "text-[#B0C0D4]",
   footerLink:
-    "rounded-sm text-[#B0C0D4] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5EEAD4]",
+    "rounded-sm text-[#B0C0D4] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-link)]",
 } as const;
 
 function getThemePalette(theme: "light" | "dark") {
@@ -331,7 +336,7 @@ function PublicSolutionPageBody({
       <main className={`flex-1 ${t.pageBg} px-4 py-10`}>
         <div className={`mx-auto max-w-md overflow-hidden rounded-3xl border ${t.card} shadow-sm`}>
           <div className={`${t.cardHeader} px-6 py-8 text-center`}>
-            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#0D6E6E] text-2xl font-bold text-white">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--brand-fill)] text-2xl font-bold text-[var(--on-brand)]">
               {initials || "NQ"}
             </div>
             <h1 className="mt-4 text-2xl font-bold">{fullName}</h1>
@@ -542,7 +547,7 @@ function PublicSolutionPageBody({
                   onClick={() => setRating(star)}
                   className={`rounded-lg px-3 py-1.5 text-sm font-bold ${
                     star <= rating
-                      ? "bg-[#0D6E6E] text-white"
+                      ? "bg-[var(--brand-fill)] text-[var(--on-brand)]"
                       : `${t.tileStatic} ${t.muted}`
                   }`}
                 >
@@ -697,7 +702,7 @@ function PublicSolutionPageBody({
           <h1 className={`mt-2 text-3xl font-extrabold ${t.text}`}>
             {str("offerHeadline") || "Special Discount"}
           </h1>
-          <div className="mt-6 rounded-xl bg-[#0D6E6E] px-4 py-3 font-mono text-xl font-bold tracking-widest text-white">
+          <div className="mt-6 rounded-xl bg-[var(--brand-fill)] px-4 py-3 font-mono text-xl font-bold tracking-widest text-[var(--on-brand)]">
             {str("couponCode") || "SAVE20"}
           </div>
           {str("validUntil") && (
@@ -830,7 +835,7 @@ function PublicSolutionPageBody({
               href={str("androidUrl")}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-xl bg-[#0D6E6E] px-4 py-2.5 text-xs font-semibold text-white"
+              className="rounded-xl bg-[var(--brand-fill)] px-4 py-2.5 text-xs font-semibold text-[var(--on-brand)] hover:bg-[var(--brand-fill-hover)]"
             >
               Get it on Google Play
             </a>
@@ -855,10 +860,14 @@ export function PublicSolutionClient(props: Props) {
   const hideBranding = parseHideNuktaBranding(props.payload.hideNuktaBranding);
   const theme = parsePageTheme(props.payload.theme);
   const palette = getThemePalette(theme);
+  const brandTokens = deriveBrandTokens(props.payload.brandColor, theme);
 
   return (
     <PageThemeContext.Provider value={theme}>
-      <div className={`flex min-h-screen flex-col ${palette.pageBg}`}>
+      <div
+        className={`flex min-h-screen flex-col ${palette.pageBg}`}
+        style={brandTokens.cssVars as CSSProperties}
+      >
         <div className="flex flex-1 flex-col">
           <PublicSolutionPageBody {...props} theme={theme} />
         </div>
